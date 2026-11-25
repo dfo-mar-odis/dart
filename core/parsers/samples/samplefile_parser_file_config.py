@@ -243,8 +243,8 @@ def parse_sample_file(
     #                   * Second time the row_distance is 1.
     #                   * Third time the row_distance is 6. <- the ID only appears 4 times, there can't be 6 replicates.
 
-    df2 = df
-    dups = df.drop_duplicates(sample_col_name)
+    df2 = df = df.dropna(how="all")
+    dups = df2.drop_duplicates(sample_col_name)
     if not dups.empty:
         def get_dup_index(df_vals, dup_indexes, df_row):
             dups_r = dup_indexes[(dup_indexes[sample_col_name] == df_row[sample_col_name])]
@@ -253,7 +253,7 @@ def parse_sample_file(
                 raise IndexError("There's something wrong in the sample ID column")
             return (1 + df_row.name - dups_r.index.values[0]) >  df_sample.shape[0]
 
-        df2['out_of_seq_id'] = df.apply(lambda row: get_dup_index(df, dups, row), axis=1)
+        df2['out_of_seq_id'] = df2.apply(lambda row: get_dup_index(df2, dups, row), axis=1)
 
         if not (question_ids:=df2.query('out_of_seq_id == True')).empty:
             sample_ids = question_ids.drop_duplicates(sample_col_name)[sample_col_name].astype(str).tolist()

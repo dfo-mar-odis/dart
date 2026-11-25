@@ -1080,7 +1080,19 @@ def load_file(request):
 
     file_config = create_file_config(request, file.name, file_content)
 
-    results = parse_sample_file(mission, file_config)
+    # todo: We need a try/catch here, if the file parsing fails the user needs to be notified. At the moment if parse_sample_file raises an exception
+    #       The "Preparing to load" dialog sits there endlessly.
+
+    try:
+        results = parse_sample_file(mission, file_config)
+    except Exception as e:
+        msg_alert.set_message("Errors: ")
+        msg_alert.set_type('danger')
+        message = str(e)
+        msg_alert.get_message_container().append(message)
+        response = HttpResponse(msg_alert)
+        return response
+
     core_models.FileError.objects.filter(file_name=file.name, type=core_models.ErrorType.sample, code__in=[300]).delete()
     if hasattr(results, 'errors'):
         err_list = msg_alert.new_tag("ul")
