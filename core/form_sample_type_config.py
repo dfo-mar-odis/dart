@@ -516,7 +516,7 @@ def get_file_config(request, **kwargs):
 
             if header_line_number := request.POST.get('header_line_number', -1):
                 file_config.set_header_line_number(int(header_line_number))
-    except (KeyError, AttributeError) as ex:
+    except (KeyError, AttributeError, TypeError) as ex:
         existing_config = None
         existing_config_init = None
         request.session['sample_file'] = None # recache file config details later.
@@ -1079,9 +1079,6 @@ def load_file(request):
     file_content = BytesIO(file.read())
 
     file_config = create_file_config(request, file.name, file_content)
-
-    # todo: We need a try/catch here, if the file parsing fails the user needs to be notified. At the moment if parse_sample_file raises an exception
-    #       The "Preparing to load" dialog sits there endlessly.
 
     try:
         results = parse_sample_file(mission, file_config)

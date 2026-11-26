@@ -209,7 +209,7 @@ class FileConfig:
         extension = filename.split('.')[-1].lower()
         if extension == 'csv':
             self.file_type = 'CSV'
-        elif extension in ['xls', 'xlsx']:
+        elif extension in ['xls', 'xlsx', 'xlsm']:
             self.file_type = 'XLS'
         elif extension == 'dat':
             self.file_type = 'DAT'
