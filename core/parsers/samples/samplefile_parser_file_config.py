@@ -336,7 +336,7 @@ def parse_sample_file(
         bottle = bottle_qs.first()
 
         if not bottle:
-            result.errors.append(f"Row {row_index}: Bottle not found for sample id '{base_id}')")
+            result.errors.append(f"Row {row_index}: Bottle not found for sample id '{base_id}'")
             continue
 
         # For each configured data column, create sample and discrete value
