@@ -243,7 +243,10 @@ def parse_sample_file(
     #                   * Second time the row_distance is 1.
     #                   * Third time the row_distance is 6. <- the ID only appears 4 times, there can't be 6 replicates.
 
-    df2 = df = df.dropna(how="all")
+    # Keep the original dataframe index for file-line reporting while resetting
+    # the filtered dataframe index for duplicate-sequence calculations.
+    df["_source_row_index"] = df.index
+    df2 = df = df.dropna(subset=[sample_col_name]).drop(df.index[df[sample_col_name].map(lambda x: isinstance(x, str))]).reset_index(drop=True)
     dups = df2.drop_duplicates(sample_col_name)
     if not dups.empty:
         def get_dup_index(df_vals, dup_indexes, df_row):
@@ -257,7 +260,7 @@ def parse_sample_file(
 
         if not (question_ids:=df2.query('out_of_seq_id == True')).empty:
             sample_ids = question_ids.drop_duplicates(sample_col_name)[sample_col_name].astype(str).tolist()
-            result.errors.append(f"Duplicated sample ID {', '.join(sample_ids)} found in file")
+            result.errors.append(f"Duplicated sample ID {', '.join(sample_ids)} found in file (*potentially* miskeyed values)")
     # ===================================================
 
     # Keep counters/tracking for blanks-based replicates:
@@ -275,7 +278,7 @@ def parse_sample_file(
     total_rows = df.shape[0]
     skip_lines = file_config.get_header_line_number()
     for idx, row in df.iterrows():
-        row_index = idx + skip_lines + 1 #  used for debug statements
+        row_index = row["_source_row_index"] + skip_lines + 1 # used for debug statements
 
         user_logger.info(_("Processing Sample Row") + ": %d/%d", idx, total_rows)
         sample_cell = row.get(sample_col_name) if sample_col_name else None
@@ -333,7 +336,7 @@ def parse_sample_file(
         bottle = bottle_qs.first()
 
         if not bottle:
-            result.errors.append(f"Row {row_index}: Bottle not found for sample id '{base_id}' (parsed from '{sample_cell}')")
+            result.errors.append(f"Row {row_index}: Bottle not found for sample id '{base_id}')")
             continue
 
         # For each configured data column, create sample and discrete value

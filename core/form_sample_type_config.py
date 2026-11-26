@@ -1083,6 +1083,8 @@ def load_file(request):
     try:
         results = parse_sample_file(mission, file_config)
     except Exception as e:
+        logger.exception(e)
+
         msg_alert.set_message("Errors: ")
         msg_alert.set_type('danger')
         message = str(e)
