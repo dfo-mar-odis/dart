@@ -581,6 +581,29 @@ class MissionSampleType(models.Model):
 
     datatype = models.IntegerField(verbose_name=_("BioChem DataType"), null=True, blank=True)
 
+    @property
+    def bc_datatype(self) -> bio_models.BCDataType | None:
+        try:
+            return bio_models.BCDataType.objects.get(pk=self.datatype) if self.datatype else None
+        except bio_models.BCDataType.DoesNotExist:
+            return None
+
+    @property
+    def bc_last_modified(self) -> datetime.datetime | None:
+        try:
+            return self.samples.order_by('last_modified').last().last_modified
+        except Exception as e:
+            logger.exception(e)
+            return None
+
+    @property
+    def bc_last_uploaded(self) -> datetime.datetime | None:
+        try:
+            return self.uploads.order_by('modified_date').last().modified_date
+        except Exception as e:
+            logger.exception(e)
+            return None
+
     def __str__(self):
         label = self.name + (f" - {self.long_name}" if self.long_name else "")
         label += f" {self.datatype}"

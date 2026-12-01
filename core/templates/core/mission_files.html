@@ -1,0 +1,58 @@
+{# ################################################################################################ #}
+{# This template represents the events page were elog events are loaded for a mission #}
+{# ################################################################################################ #}
+{% extends 'base.html' %}
+{% load i18n %}
+{% load bootstrap_icons %}
+{% load crispy_forms_tags %}
+
+{% block content %}
+
+    <div class="tab-content">
+    <ul class="nav nav-tabs">
+      <li class="nav-item" role="presentation">
+        <button class="nav-link active" id="datatype-tab" data-bs-toggle="tab" data-bs-target="#datatype" type="button" role="tab" aria-controls="datatype" aria-selected="true">Datatypes</button>
+      </li>
+      <li class="nav-item" role="presentation">
+        <button class="nav-link" id="file-tab" data-bs-toggle="tab" data-bs-target="#file" type="button" role="tab" aria-controls="file" aria-selected="false">Files</button>
+      </li>
+    </ul>
+
+
+        <div class="card tab-pane active" id="datatype" style="height: 400px; overflow-y: scroll">
+            <table class="table table-sm table-striped">
+                <thead>
+                    <tr>
+                        <td>{% trans "Name" %}</td><td>{% trans "Biochem Code" %}</td><td>{% trans "Method" %}</td><td>{% trans "Last Modified" %}</td><td>{% trans "Last Uploaded" %}</td>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for datatype in object.mission_sample_types.all %}
+                        {% if datatype.datatype %}
+                    <tr>
+                        <td>{{ datatype.name }}</td><td>{{ datatype.datatype }}</td><td>{{ datatype.bc_datatype.method }}</td><td>{{ datatype.bc_last_modified }}</td><td>{{ datatype.bc_last_uploaded }}</td>
+                    </tr>
+                        {% endif %}
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <div class="card tab-pane" id="file" style="height: 400px; overflow-y: scroll">
+            <table class="table table-sm table-striped">
+                <thead>
+                    <tr>
+                        <td>{% trans "File" %}</td><td>{% trans "Type" %}</td><td>{% trans "Last Loaded" %}</td>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for file in object.mission_files.all %}
+                    <tr>
+                        <td>{{ file.filename }}</td><td>{{ file.get_type_display }}</td><td>{{ file.last_loaded }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+{% endblock %}

@@ -6,25 +6,6 @@
 {% load bootstrap_icons %}
 {% load crispy_forms_tags %}
 
-{% block nav_button_block %}
-    <li class="nav-item me-2">
-        <a class="btn btn-primary" href="{% url 'core:mission_edit' database object.pk %}"
-           title="{% trans 'Mission Details' %}">{% custom_icon 'gear' %} {% trans "Details" %}</a>
-    </li>
-    <li class="nav-item me-2">
-        <button disabled class="btn btn-secondary"
-           title="{% trans 'Events' %}">{% custom_icon 'calendar3-range' %} {% trans "Events" %}</button>
-    </li>
-    <li class="nav-item me-2">
-        <a href="{% url 'core:mission_samples_sample_details' database object.pk %}" class="btn btn-primary"
-           title="{% trans 'Samples' %}">{% custom_icon 'beaker' %} {% trans "Samples" %}</a>
-    </li>
-    <li class="nav-item me-2">
-        <a href="{% url 'core:mission_plankton_plankton_details' database object.pk %}" class="btn btn-primary"
-           title="{% trans 'Plankton' %}">{% custom_icon 'plankton' %} {% trans "Plankton" %}</a>
-    </li>
-{% endblock %}
-
 {% block container %}container-fluid{% endblock %}
 {% block content %}
     <span hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>

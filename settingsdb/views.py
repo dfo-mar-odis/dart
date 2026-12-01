@@ -8,6 +8,7 @@ from crispy_forms.helper import FormHelper
 from crispy_forms.layout import Layout, Div, Field, Column, Row, Hidden
 from crispy_forms.templatetags.crispy_forms_field import css_class
 from crispy_forms.utils import render_crispy_form
+from django.http import Http404
 
 from git import Repo
 
@@ -193,6 +194,7 @@ class MissionFilterView(GenericTemplateView):
     new_url = reverse_lazy("core:mission_new")
     home_url = ""
     fields = ["id", "name"]
+    reports = None
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -212,6 +214,7 @@ class MissionFilterView(GenericTemplateView):
 
         if reports:
             context['reports'] = reports
+
         return context
 
 
