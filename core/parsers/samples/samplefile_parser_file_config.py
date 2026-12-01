@@ -189,7 +189,8 @@ def parse_sample_file(
         filename=file_name,
         type=core_models.MissionFileType.Sample
     )
-    if mission_file[1]:
+    # if the mission file wasn't just created, then we update the last time the file was loaded
+    if not mission_file[1]:
         mission_file[0].last_loaded = timezone.now()
         mission_file[0].save()
 
@@ -246,7 +247,11 @@ def parse_sample_file(
     # Keep the original dataframe index for file-line reporting while resetting
     # the filtered dataframe index for duplicate-sequence calculations.
     df["_source_row_index"] = df.index
-    df2 = df = df.dropna(subset=[sample_col_name]).drop(df.index[df[sample_col_name].map(lambda x: isinstance(x, str))]).reset_index(drop=True)
+    df2 = df = df.dropna(subset=[sample_col_name]).drop(
+        # We want to get only values that aren't strings,
+        # unless the string has the underscore divider and does not end in a string (500616_1 good, 500616_1a bad)
+        df.index[df[sample_col_name].map(lambda x: isinstance(x, str) and ("_" not in x or x[-1].isalpha()))]
+    ).reset_index(drop=True)
     dups = df2.drop_duplicates(sample_col_name)
     if not dups.empty:
         def get_dup_index(df_vals, dup_indexes, df_row):
@@ -431,6 +436,8 @@ def parse_sample_file(
                     result.samples_created += 1
 
             sample_obj = existing_samples[samp_key]
+            sample_obj.last_modified = timezone.now()
+            sample_obj.save()
 
             # Create discrete value row
             dsv_kwargs = {

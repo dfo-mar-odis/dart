@@ -35,6 +35,7 @@ class SampleTypeDetails(GenericDetailView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context['mission_sample_type'] = self.object
+        context['mission'] = self.object.mission
         data_type_seq = self.object.datatype
 
         database = self.kwargs['database']

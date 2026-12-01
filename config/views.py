@@ -19,6 +19,14 @@ class GenericViewMixin(ContextMixin):
     settings_url = None
     help_text = None
 
+    navigation = [
+        { 'icon': 'gear', 'label': 'Mission Details', 'url': 'core:mission_edit'},
+        { 'icon': 'calendar3-range', 'label': 'Events', 'url': 'core:mission_events_details'},
+        { 'icon': 'beaker', 'label': 'Samples', 'url': 'core:mission_samples_sample_details'},
+        { 'icon': 'plankton', 'label': 'Plankton', 'url': 'core:mission_plankton_plankton_details'},
+        { 'icon': 'file-code', 'label': 'Files', 'url': 'core:mission_file_details'},
+    ]
+
     def get_home_url(self):
         return self.home_url
 
@@ -46,6 +54,7 @@ class GenericViewMixin(ContextMixin):
             context["bio_chem_details_provided"] = None
 
         context["reports"] = {}
+        context["navigation"] = self.navigation
         context['settings_url'] = self.get_settings_url()
         context['theme'] = self.get_theme()
 

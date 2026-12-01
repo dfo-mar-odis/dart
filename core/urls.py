@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views, views_mission_sample, views_sample_type, views_mission_plankton
+from . import views, views_mission_files, views_mission_sample, views_sample_type, views_mission_plankton
 from . import views_mission_sample_type, views_mission_event
 from . import form_biochem_database, form_biochem_pre_validation, form_sample_type_config
 from . import form_mission_sample_type, form_plankton_load, form_mission_settings, views_mission_gear_type
@@ -27,6 +27,7 @@ urlpatterns = [
 
 urlpatterns.extend(views_biochem.urlpatterns)
 urlpatterns.extend(views_mission_event.mission_event_urls)
+urlpatterns.extend(views_mission_files.url_patterns)
 urlpatterns.extend(views_sample_type.sample_type_urls)
 urlpatterns.extend(views_mission_sample.url_patterns)
 urlpatterns.extend(views_mission_sample_type.mission_sample_type_urls)

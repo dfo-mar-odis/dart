@@ -69,7 +69,17 @@
     {% endif %}
     <ul class="navbar-nav">
     {% block nav_button_block %}
-
+        {% if mission and navigation%}
+            {% for nav in navigation %}
+                <li class="nav-item me-2">
+                    {% if request.resolver_match.view_name == nav.url %}
+                    <button class="btn btn-secondary" aria-current="page" title="{% trans nav.label %}">{% custom_icon nav.icon %} {% trans nav.label %}</button>
+                    {% else %}
+                    <a href="{% url nav.url database mission.pk %}" class="btn btn-primary" title="{% trans nav.label %}">{% custom_icon nav.icon %} {% trans nav.label %}</a>
+                    {% endif %}
+                </li>
+            {% endfor %}
+        {% endif %}
     {% endblock %}
     </ul>
   </div>
