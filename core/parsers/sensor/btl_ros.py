@@ -695,7 +695,7 @@ class FixStationParser:
                 global_sampletype = GlobalSampleType.objects.get(short_name__iexact=name)
                 new_sampletype = core_models.MissionSampleType(
                     mission=self.mission, is_sensor=True, name=global_sampletype.short_name,
-                    long_name=global_sampletype.long_name, datatype=global_sampletype.datatype,
+                    long_name=global_sampletype.long_name, datatype=global_sampletype.datatype.pk,
                     priority=global_sampletype.priority)
                 new_sample_types.append(new_sampletype)
 
