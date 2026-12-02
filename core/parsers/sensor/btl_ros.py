@@ -301,7 +301,7 @@ class FixStationParser:
 
         # Invalid format
         else:
-            raise ValueError(f"Unrecognized {coord_type} format: {' '.join(coord_array)}")
+            raise ValueError(f"Unrecognized coordinate format: \"{' '.join(coord_array)}\", should be decimal degrees or \"N 45 30.0\" or \"W 063 19.29\"")
 
     def _create_update_action(self, action_type: core_models.ActionType, bottle, sounding, latitude, longitude):
         bottom_action = self.event.actions.filter(type=action_type)
@@ -342,7 +342,7 @@ class FixStationParser:
 
     def _get_bottle_id(self, bottle, column_mapping: dict, row: int) -> int:
         if 'bottle_id' in column_mapping:
-            return bottle[column_mapping['bottle_id'][0]]
+            return bottle[column_mapping['bottle_id']]
         elif self.event.sample_id:
             return self.event.sample_id + (row - 1)
         else:
@@ -527,9 +527,11 @@ class FixStationParser:
         data_frame_avg = dataframe[dataframe['Statistic'] == 'avg']
         data_frame_avg.columns = map(str.lower, data_frame_avg.columns)
 
-        column_mapping = {
-            key: col for key, col in btl_column_mapping.items() if any(c in data_frame_avg.columns for c in col)
-        }
+        column_mapping = {}
+        for key, col in btl_column_mapping.items():
+            for df_col in data_frame_avg.columns:
+                if df_col.lower() in col:
+                    column_mapping[key] = df_col
 
         existing_bottles = {bottle.bottle_id: bottle for bottle in self.event.bottles.all()}
 
@@ -546,9 +548,9 @@ class FixStationParser:
                 self._validate_bottle_id(bottle_id)
 
                 closed = pytz.utc.localize(bottle['date'])
-                pressure = bottle.get(column_mapping.get('pressure', [None])[0])
-                latitude = bottle.get(column_mapping.get('latitude', [None])[0])
-                longitude = bottle.get(column_mapping.get('longitude', [None])[0])
+                pressure = bottle.get(column_mapping.get('pressure', [None]))
+                latitude = bottle.get(column_mapping.get('latitude', [None]))
+                longitude = bottle.get(column_mapping.get('longitude', [None]))
 
                 if bottle_id in existing_bottles:
                     existing_bottle = existing_bottles[bottle_id]
@@ -660,6 +662,7 @@ class FixStationParser:
 
         self.event.save()
 
+
     def process_data(self, data_frame: pd.DataFrame, column_headers: list[str]):
         # we only want to use rows in the BTL file marked as 'avg' in the statistics column
         skipped_rows = getattr(data_frame, "_metadata")["skiprows"]
@@ -670,9 +673,11 @@ class FixStationParser:
         # convert all column names to lowercase
         data_frame_avg.columns = map(str.lower, data_frame_avg.columns)
 
-        column_mapping = {
-            key: col for key, col in btl_column_mapping.items() if any(c in data_frame_avg.columns for c in col)
-        }
+        column_mapping = {}
+        for key, col in btl_column_mapping.items():
+            for df_col in data_frame_avg.columns:
+                if df_col.lower() in col:
+                    column_mapping[key] = df_col
 
         new_samples: List[core_models.Sample] = []
         update_samples: List[core_models.Sample] = []
@@ -741,7 +746,7 @@ class FixStationParser:
                         # discrete_value will be None and utils.updated_value will raise a NoneType exception
                         new_value = data[column.lower()]
                         if utils.updated_value(discrete_value, 'value', new_value):
-                            discrete_value.file_id = mission_file.pk
+                            discrete_value.file_id = self.mission_file.pk
                             update_discrete_samples.append(discrete_value)
                     else:
                         discrete_value = core_models.DiscreteSampleValue(sample=sample, value=data[column.lower()], file=self.sensor_file)
@@ -795,7 +800,14 @@ class FixStationParser:
 
         is_fixed_station = self.mission.fixed_station
         if is_fixed_station:
-            self.process_actions()
+            try:
+                self.process_actions()
+            except Exception as e:
+                self.errors_to_create.append(
+                    core_models.FileError(
+                        mission=self.mission, file_name=self.sensor_file.filename,
+                        type=core_models.ErrorType.bottle, code=107, message=str(e))
+                )
 
         bottles = self.event.bottles.order_by('closed')
         if bottles.first().pressure < bottles.last().pressure:
@@ -1024,7 +1036,14 @@ class FixStationBulkParser:
             writer.process_sensors(column_headers=parsed.col_headers, sensor_headings=parsed.sensor_headings)
             writer.process_data(parsed.data_df, column_headers=parsed.col_headers)
             if self.mission.fixed_station:
-                writer.process_actions()
+                try:
+                    writer.process_actions()
+                except Exception as e:
+                    self.errors_to_create.append(
+                        core_models.FileError(
+                            mission=self.mission, file_name=parsed.btl_file,
+                            type=core_models.ErrorType.bottle, code=107, message=str(e))
+                    )
 
             if writer.errors_to_create:
                 self.errors_to_create += writer.errors_to_create
