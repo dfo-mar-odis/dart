@@ -297,7 +297,7 @@ def set_plankton_values(plankton: core_models.PlanktonSample, what_was_it: int, 
             raise ValueError({'missing_value', 'what_was_it'})
 
 
-# the default pythong .isnumeric(), .isdecimal() functions can't tell if something like '68.61' is a number, stupid
+# the default python .isnumeric(), .isdecimal() functions can't tell if something like '68.61' is a number, stupid
 def is_number(s):
     try:
         float(s)

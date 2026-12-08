@@ -22,18 +22,23 @@ from django.conf import settings
 from bio_tables.models import BCNatnlTaxonCode, BCSex, BCLifeHistory
 from core import models as core_models
 from core import forms as core_forms
-from core.parsers import PlanktonParser
-from core.parsers.PlanktonParser import parse_zooplankton, parse_phytoplankton, parse_zooplankton_bioness
+
+from core.parsers.PlanktonParser import parse_phytoplankton
 from core.parsers.SampleParser import get_excel_dataframe
 from core.parsers.BionessParser import parse_bioness
+from core.parsers.plankton import zooplankton_parser as zp, zooplankton_validation as zv
 
 from config.utils import load_svg
 
-import os
 import logging
 
 debug_logger = logging.getLogger('dart.debug')
 logger = logging.getLogger('dart')
+
+user_logger = logging.getLogger("dart.user")
+
+def reporter(message: str, total: int, current: int):
+    user_logger.info(message + ": %d/%d", current, total)
 
 
 class PlanktonForm(forms.Form):
@@ -66,12 +71,12 @@ class PlanktonForm(forms.Form):
         url = reverse_lazy("core:form_plankton_load_plankton", args=(mission.pk,))
         tab_field = Field('tab')
         tab_field.attrs['hx-post'] = url
-        tab_field.attrs['hx-swap'] = "none"
+        tab_field.attrs['hx-target'] = "#div_id_plankton_form"
         tab_field.attrs['class'] = "form-select form-select-sm"
 
         header_field = Field('header')
         header_field.attrs['hx-post'] = url
-        header_field.attrs['hx-swap'] = "none"
+        header_field.attrs['hx-target'] = "#div_id_plankton_form"
         header_field.attrs['class'] = "form-control form-control-sm"
 
         importurl = reverse_lazy("core:form_plankton_import_plankton", args=(mission.pk,))
@@ -79,7 +84,7 @@ class PlanktonForm(forms.Form):
             'title': _('Import'),
             'name': 'import',
             'hx_get': importurl,
-            'hx_swap': 'none'
+            'hx_target': '#div_id_plankton_message'
         }
 
         icon = load_svg('arrow-down-square')
@@ -96,114 +101,96 @@ class PlanktonForm(forms.Form):
         )
 
 
-def load_plankton(request, mission_id):
+def load_plankton_form(request, mission_id):
     mission = core_models.Mission.objects.get(pk=mission_id)
 
     if request.method == 'GET':
         # you can only get the file though a POST request
         url = request.path
         attrs = {
-            'component_id': 'div_id_plankton_message',
+            'component_id': 'div_id_plankton_load',
             'message': _("Loading"),
             'alert_type': 'info',
             'hx-trigger': "load",
-            'hx-swap-oob': 'true',
             'hx-post': url,
         }
         load_card = core_forms.save_load_component(**attrs)
-        return HttpResponse(load_card)
+        response = HttpResponse(load_card)
+        return response
 
-    soup = BeautifulSoup('', 'html.parser')
-
-    message_div = soup.new_tag('div')
-    message_div.attrs['class'] = "mt-2"
-    message_div.attrs['id'] = "div_id_message"
-    message_div.attrs['hx-swap-oob'] = "true"
-    soup.append(message_div)
-
-    form_div = soup.new_tag('div')
-    form_div.attrs['class'] = "row"
-    form_div.attrs['id'] = "div_id_plankton_form"
-    form_div.attrs['hx-swap-oob'] = "true"
-    soup.append(form_div)
-
-    attrs = {
-        'component_id': 'div_id_message_alert',
-        'message': _("Success"),
-        'alert_type': 'success',
-        'hx-swap-oob': 'true',
-    }
     if 'plankton_file' not in request.FILES:
-        attrs['message'] = 'No file chosen'
-        attrs['alert_type'] = 'warning'
-        post_card = core_forms.blank_alert(**attrs)
-        message_div.append(post_card)
+        soup = core_forms.AlertSoup("div_id_plankton_load")
+        soup.set_status("warning")
+        soup.add_message("No File chosen")
 
         return HttpResponse(soup)
 
     file = request.FILES['plankton_file']
 
-    # determine the file type
-    debug_logger.debug(file)
-
     # the file can only be read once per request
     data = file.read()
     file_type: str = file.name.split('.')[-1].lower()
 
-    if file_type.startswith('xls'):
-        debug_logger.debug("Excel format detected")
+    if not file_type.startswith('xls'):
+        soup = core_forms.AlertSoup("div_id_plankton_form")
+        soup.set_status("warning")
+        soup.add_message(_("Only Excel formats are supported for plankton data"))
+        return HttpResponse(soup)
 
-        # because this is an excel format, we now need to know what tab and line the header
-        # appears on to figure out if this is zooplankton or phytoplankton
-        tab = int(request.POST.get('tab', 0) or 0)
+    # because this is an excel format, we now need to know what tab and line the header
+    # appears on to figure out if this is zooplankton or phytoplankton
+    tab = int(request.POST.get('tab', -1) or -1)
+    header = -1 if request.htmx.trigger == 'id_tab' else int(request.POST.get('header', -1) or -1)
 
-        header = int(request.POST.get('header', -1) or -1)
-        dict_vals = request.POST.copy()
-        dict_vals['tab'] = tab
-        dict_vals['header'] = header
+    dict_vals = request.POST.copy()
+    dict_vals['tab'] = tab
+    dict_vals['header'] = header
 
-        try:
-            dataframe = get_excel_dataframe(stream=data, sheet_number=tab, header_row=(header - 1))
-            start = dataframe.index.start if hasattr(dataframe.index, 'start') else 0
-            dict_vals['header'] = max(start + 1, header)
+    try:
+        mission = core_models.Mission.objects.get(pk=mission_id)
+        dict_vals['tab'], dataframe = get_excel_dataframe(stream=data, sheet_number=tab, header_row=(header - 1))
+    except Exception as e:
+        logger.exception(e)
 
-            # If the file contains a 'What_was_it' column, then this is a zooplankton file.
-            # problem is the column may be uppercase, lowercase, may be a mix, may contain spaces or
-            # underscores and may or may not end with a question mark. It very typically is the last column,
-            # unless a 'comment' column is present.
+        soup = core_forms.AlertSoup("div_id_plankton_form")
+        soup.set_status("danger")
+        soup.add_message(_("Could not read file") + " : " + str(e))
+        return HttpResponse(soup)
 
-            table_html = dataframe.head(10).to_html()
-            table_soup = BeautifulSoup(table_html, 'html.parser')
-            table = table_soup.find('table')
-            table.attrs['class'] = "table table-striped"
+    soup = BeautifulSoup("", "html.parser")
+    soup.append(form_div:=soup.new_tag("div"))
 
-            table_div = soup.new_tag('div')
-            table_div.attrs['class'] = 'vertical-scrollbar'
-            table_div.append(table)
-        except ValueError as e:
-            logger.exception(e)
-            attrs = {
-                'component_id': "div_id_plankton_table",
-                'alert_type': "danger",
-                'message': e.args[0]
-            }
-            table_div = core_forms.blank_alert(**attrs)
+    start = dataframe.index.start if hasattr(dataframe.index, 'start') else 0
+    dict_vals['header'] = max(start + 1, header)
 
-        form = PlanktonForm(mission=mission, data=dict_vals, file_data=data)
-        form_html = render_crispy_form(form)
+    # If the file contains a 'What_was_it' column, then this is a zooplankton file.
+    # problem is the column may be uppercase, lowercase, may be a mix, may contain spaces or
+    # underscores and may or may not end with a question mark. It very typically is the last column,
+    # unless a 'comment' column is present.
 
-        form_soup = BeautifulSoup(form_html, 'html.parser')
-        form_soup.append(table_div)
+    table_html = dataframe.head(10).to_html()
+    table_soup = BeautifulSoup(table_html, 'html.parser')
+    table = table_soup.find('table')
+    table.attrs['class'] = "table table-striped"
 
-        form_div.append(form_soup)
+    table_div = soup.new_tag('div', attrs={"id": "plankton_data_table"})
+    table_div.attrs['class'] = 'vertical-scrollbar'
+    table_div.append(table)
 
-        response = HttpResponse(soup)
+    # if request.htmx.target == "plankton_data_table":
+    #     return HttpResponse(table_div)
 
-        return response
+    form = PlanktonForm(mission=mission, data=dict_vals, file_data=data)
+    form_html = render_crispy_form(form)
 
-    post_card = core_forms.blank_alert(**attrs)
-    message_div.append(post_card)
-    return HttpResponse(soup)
+    form_soup = BeautifulSoup(form_html, 'html.parser')
+    form_soup.append(table_div)
+
+    form_div.append(form_soup)
+
+    response = HttpResponse(soup)
+
+    return response
 
 
 def import_plankton(request, mission_id):
@@ -216,7 +203,7 @@ def import_plankton(request, mission_id):
         attrs = {
             'alert_area_id': component_id,
             'message': _("Loading"),
-            'logger': PlanktonParser.user_logger.name,
+            'logger': user_logger.name,
             'hx-swap': 'outerHTML',
             'alert_type': 'info',
             'hx-trigger': "load",
@@ -261,56 +248,59 @@ def import_plankton(request, mission_id):
 
     # because this is an excel format, we now need to know what tab and line the header
     # appears on to figure out if this is zoo or phyto plankton
-    tab = int(request.POST.get('tab', 0) or 0)
+    tab = int(request.POST.get('tab', -1) or -1)
     header = int(request.POST.get('header', 1) or 1)
 
     try:
-        dataframe = get_excel_dataframe(stream=data, sheet_number=tab, header_row=(header - 1))
+        tab, dataframe = get_excel_dataframe(stream=data, sheet_number=tab, header_row=(header - 1))
         dataframe.columns = map(str.upper, dataframe.columns)
+    except Exception as ex:
+        logger.exception(ex)
+        attrs = {
+            'component_id': "div_id_plankton_message_alert",
+            'alert_type': "danger",
+            'message': _("An unknown issue occurred (see ./logs/error.log).")
+        }
+        message_alert = core_forms.blank_alert(**attrs)
+        soup.append(message_alert)
 
-        try:
-            mission_file = core_models.MissionFile.objects.get_or_create(
-                mission=mission, filename=file.name, type=core_models.MissionFileType.Plankton
-            )[0]
-            if 'WHAT_WAS_IT' in dataframe.columns:
-                if 'START_DEPTH' and 'END_DEPTH' in dataframe.columns:
-                    parse_zooplankton_bioness(mission, mission_file, dataframe)
-                else:
-                    parse_zooplankton(mission, mission_file, dataframe)
-            else:
-                parse_phytoplankton(mission, mission_file, dataframe)
+        response = HttpResponse(soup)
+        response['HX-Trigger'] = 'update_samples'
+        return response
 
-            if (errs := mission.file_errors.filter(file_name__iexact=file.name)).exists():
-                # might as well add the list of issues while loading the file to the response so the
-                # user knows what went wrong.
-                attrs['message'] = _("Completed with issues")
-                attrs['alert_type'] = 'warning'
-                message_alert = core_forms.blank_alert(**attrs)
-                ul = soup.new_tag('ul')
-                ul.attrs['class'] = 'vertical-scrollbar-sm'
-                for err in errs:
-                    li = soup.new_tag('li')
-                    li.string = err.message
-                    ul.append(li)
-                message_alert.find('div').find('div').append(ul)
-            else:
-                message_alert = core_forms.blank_alert(**attrs)
-                html = render_to_string('core/partials/form_plankton_load.html', context={'mission': mission})
-                form_soup = BeautifulSoup(html, 'html.parser')
+    try:
+        mission_file, created = core_models.MissionFile.objects.get_or_create(
+            mission=mission, filename=file.name, type=core_models.MissionFileType.Plankton
+        )
+        if not created:
+            mission.file_errors.filter(file_name__iexact=file.name).delete()
+            mission.save() # updates the last loaded time.
 
-                # upon success we clear the form elements
-                file_input = form_soup.find(id="id_input_sample_file")
-                file_input.attrs['hx-swap-oob'] = "true"
-                soup.append(file_input)
+        error_report = []
+        if 'WHAT_WAS_IT' in dataframe.columns:
+            dataframe = zp.prep_dataframe(dataframe)
+            error_report = zv.validate_dataframe(dataframe)
 
-                table = form_soup.find(id="div_id_plankton_form")
-                table.attrs['hx-swap-oob'] = "true"
-                soup.append(table)
+            if not zv.has_fatal_errors(error_report):
+                zp.create_samples(mission_file, dataframe, reporter)
+        else:
+            parse_phytoplankton(mission, mission_file, dataframe)
 
-        except KeyError as e:
-            errs = mission.file_errors.filter(file_name__iexact=file.name)
-            attrs['message'] = _("Could not load with issues")
-            attrs['alert_type'] = 'danger'
+        if error_report:
+            context = {
+                "mission": mission,
+                "blocking": [error for error in error_report if error.severity == zv.SEVERITY.BLOCKING],
+                "fixable": [error for error in error_report if error.severity == zv.SEVERITY.FIXABLE],
+                "warning": [error for error in error_report if error.severity == zv.SEVERITY.WARNING],
+            }
+            html = render_to_string('core/components/plankton_error_report.html', context=context)
+            error_soup = BeautifulSoup(html, 'html.parser')
+            soup.append(error_soup)
+        elif (errs := mission.file_errors.filter(file_name__iexact=file.name)).exists():
+            # might as well add the list of issues while loading the file to the response so the
+            # user knows what went wrong.
+            attrs['message'] = _("Completed with issues")
+            attrs['alert_type'] = 'warning'
             message_alert = core_forms.blank_alert(**attrs)
             ul = soup.new_tag('ul')
             ul.attrs['class'] = 'vertical-scrollbar-sm'
@@ -319,6 +309,32 @@ def import_plankton(request, mission_id):
                 li.string = err.message
                 ul.append(li)
             message_alert.find('div').find('div').append(ul)
+        else:
+            message_alert = core_forms.blank_alert(**attrs)
+            html = render_to_string('core/partials/form_plankton_load.html', context={'mission': mission})
+            form_soup = BeautifulSoup(html, 'html.parser')
+
+            # upon success we clear the form elements
+            file_input = form_soup.find(id="id_input_sample_file")
+            file_input.attrs['hx-swap-oob'] = "true"
+            soup.append(file_input)
+
+            table = form_soup.find(id="div_id_plankton_form")
+            table.attrs['hx-swap-oob'] = "true"
+            soup.append(table)
+
+    except KeyError as e:
+        errs = mission.file_errors.filter(file_name__iexact=file.name)
+        attrs['message'] = _("Could not load with issues")
+        attrs['alert_type'] = 'danger'
+        message_alert = core_forms.blank_alert(**attrs)
+        ul = soup.new_tag('ul')
+        ul.attrs['class'] = 'vertical-scrollbar-sm'
+        for err in errs:
+            li = soup.new_tag('li')
+            li.string = err.message
+            ul.append(li)
+        message_alert.find('div').find('div').append(ul)
 
     except ValueError as e:
         logger.exception(e)
@@ -328,14 +344,19 @@ def import_plankton(request, mission_id):
             'message': e.args[0]
         }
         message_alert = core_forms.blank_alert(**attrs)
-    except Exception as e:
-        logger.exception(e)
+    except Exception as ex:
+        logger.exception(ex)
         attrs = {
             'component_id': "div_id_plankton_message_alert",
             'alert_type': "danger",
             'message': _("An unknown issue occurred (see ./logs/error.log).")
         }
         message_alert = core_forms.blank_alert(**attrs)
+        soup.append(message_alert)
+
+        response = HttpResponse(soup)
+        response['HX-Trigger'] = 'update_samples'
+        return response
 
     if message_alert:
         soup.append(message_alert)
@@ -474,11 +495,11 @@ def upload_multinet(request, mission_id, **kwargs):
     return HttpResponse()
 
 
-url_prefix = "plankton"
+url_prefix = "plankton_load"
 plankton_urls = [
     path(f'{url_prefix}/multinet/<int:mission_id>/', upload_multinet, name="form_plankton_upload_multinet"),
 
-    path(f'{url_prefix}/load/<int:mission_id>/', load_plankton, name="form_plankton_load_plankton"),
+    path(f'{url_prefix}/load/<int:mission_id>/', load_plankton_form, name="form_plankton_load_plankton"),
     path(f'{url_prefix}/import/<int:mission_id>/', import_plankton, name="form_plankton_import_plankton"),
     path(f'{url_prefix}/list/<int:mission_id>/', list_plankton, name="form_plankton_list_plankton"),
 

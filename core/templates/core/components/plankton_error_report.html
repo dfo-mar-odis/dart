@@ -1,0 +1,34 @@
+{% load i18n %}
+
+{% if blocking %}
+<div class="card card-body mb-2">
+    {% trans "Fatal Issues - Cannot continue" %}
+    <ul>
+    {% for error in blocking %}
+        <li>{{ error.message }}: {{ error.details }}</li>
+    {% endfor %}
+    </ul>
+</div>
+{% endif %}
+
+{% if fixable %}
+<div class="card card-body mb-2">
+    {% trans "Fixable Issues - Resolve these issues and try again" %}
+    <ul>
+    {% for error in fixable %}
+        <li>{{ error.message }}: {{ error.details }}</li>
+    {% endfor %}
+    </ul>
+</div>
+{% endif %}
+
+{% if warning %}
+<div class="card card-body mb-2">
+    {% trans "Warnings - Probably not an issue, but things to be aware of" %}
+    <ul>
+    {% for error in warning %}
+        <li>{{ error.message }}: {{ error.details }}</li>
+    {% endfor %}
+    </ul>
+</div>
+{% endif %}

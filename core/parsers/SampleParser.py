@@ -103,7 +103,7 @@ def get_headers(data, file_type: str, tab: int = 0, skip: int = -1) -> [int, int
     elif file_type in excel_extensions:
         # users won't understand indexing starts at 0 so whatever we're showing them
         # make sure to subtract one
-        df = get_excel_dataframe(data, tab, skip)
+        tab, df = get_excel_dataframe(data, tab, skip)
         skip = df.index.start if skip == -1 else skip
         field_choices = [(str(column).lower(), column) for column in df.columns]
 
@@ -131,21 +131,37 @@ def get_csv_header(file_string: str, header_row: int = -1) -> [int, list]:
     return skip, header_fields
 
 
-def get_excel_dataframe(stream, sheet_number=-1, header_row=-1):
+def get_excel_dataframe(stream, sheet_number=-1, header_row=-1) -> tuple[int, pd.DataFrame]:
     """ given a file stream this function will iterate over the rows
         to find the most likely row to use as a column header row then
         will return the dataframe """
+
+    tab: int = -1
     # iterate over the dataframe until the header column has been found.
     if isinstance(stream, (bytes, BytesIO)):
         stream = BytesIO(stream)
 
-    if header_row < 0:
-        df = pd.read_excel(io=stream, sheet_name=sheet_number)
-        df = find_header(df, header_row)
-    else:
-        df = pd.read_excel(io=stream, sheet_name=sheet_number, header=header_row)
+    with pd.ExcelFile(stream) as xls_file:
+        if sheet_number >= 0:
+            # if a sheet number is provided use what the user specifies
+            sheet_name = xls_file.sheet_names[sheet_number]
+        else:
+            # use the first sheet as the default
+            sheet_name = xls_file.sheet_names[0]
 
-    return df
+            # If the 'data' tab exists, use that.
+            lower_sheet_names = [name.lower() for name in xls_file.sheet_names]
+            if "data" in lower_sheet_names:
+                sheet_name = xls_file.sheet_names[lower_sheet_names.index("data")]
+
+        tab = xls_file.sheet_names.index(sheet_name)
+        if header_row < 0:
+            df: pd.DataFrame = pd.read_excel(io=xls_file, sheet_name=sheet_name)
+            df: pd.DataFrame = find_header(df, header_row)
+        else:
+            df: pd.DataFrame = pd.read_excel(io=xls_file, sheet_name=sheet_name, header=header_row)
+
+    return (tab, df,)
 
 
 def find_header(df, header_row):

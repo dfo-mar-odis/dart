@@ -20,14 +20,13 @@
                             <input id="id_input_sample_file" class="form-control form-control-sm"
                                    {# for now plankton comes from an xls file so only allow xls types. #}
                                    type="file" name="plankton_file" accept=".xls,.xlsx,.xlsm"
-                                   hx-trigger="change"
                                    hx-get="{% url 'core:form_plankton_load_plankton' mission.pk %}"
-                                   hx-swap="none"
+                                   hx-target="#div_id_plankton_form"
                             />
                         </div>
                     </div>
-                    <div id="div_id_plankton_message" class="row"></div>
-                    <div id="div_id_plankton_form" class="row mt-2"></div>
+                    <div id="div_id_plankton_message"></div>
+                    <div id="div_id_plankton_form" hx-trigger="clear_plankton_form from:body" hx-post="{% url "core:form_plankton_load_plankton" mission.pk %}" class="row mt-2"></div>
                 </form>
                 </div>
             </div>

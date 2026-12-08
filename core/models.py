@@ -20,10 +20,11 @@ logger = logging.getLogger('dart')
 # This is important for computing the volume of water and for setting the gear type.
 NET_TYPES = {
     'MULTINET': {'MESH_SIZE': 202, 'GEAR_TYPE': 90000084},
-    'BIONESS': {'MESH_SIZE': 202, 'GEAR_TYPE': 90000092},
+    'BIONESS': {'MESH_SIZE': 240, 'GEAR_TYPE': 90000092},
     # ringnets come in a 202Um and a 76um variety
     'RINGNET': {
         '202': {'MESH_SIZE': 202, 'GEAR_TYPE': 90000102},
+        '200': {'MESH_SIZE': 202, 'GEAR_TYPE': 90000102},
         '76': {'MESH_SIZE': 76, 'GEAR_TYPE': 90000105},
         '70': {'MESH_SIZE': 70, 'GEAR_TYPE': 90000105},
     }
@@ -479,6 +480,7 @@ class Bottle(models.Model):
     # label placed on the bottle linking it to all samples that come from that bottle.
     bottle_id = models.IntegerField(verbose_name=_("Bottle ID"))
 
+    # The bottle number is the position of the bottle (1-24) around the rosette
     # the bottle number will not be present if this is a RingNet event
     bottle_number = models.IntegerField(verbose_name=_("Bottle Number"), blank=True, null=True)
 
@@ -492,7 +494,7 @@ class Bottle(models.Model):
     last_modified = models.DateTimeField(auto_now=True)
 
     # Provided if this bottle is actually a net in a multinet setup. This would be m³ for a net, but could be used
-    # for liters if we want to recorde the size of a Niscan bottle.
+    # for liters if we want to record the size of a Niskin bottle.
     volume = models.FloatField(verbose_name=_("Volume"), null=True, blank=True)
 
     # Phytoplankton is collected from multiple Niskin bottles for ONLY station HL_02. Previously, the AZMP template
