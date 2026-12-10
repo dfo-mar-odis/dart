@@ -516,7 +516,7 @@ def get_file_config(request, **kwargs):
 
             if header_line_number := request.POST.get('header_line_number', -1):
                 file_config.set_header_line_number(int(header_line_number))
-    except (KeyError, AttributeError, TypeError) as ex:
+    except ValueError as ex:
         existing_config = None
         existing_config_init = None
         request.session['sample_file'] = None # recache file config details later.
