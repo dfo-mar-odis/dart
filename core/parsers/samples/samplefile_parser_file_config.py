@@ -244,13 +244,36 @@ def parse_sample_file(
     #                   * Second time the row_distance is 1.
     #                   * Third time the row_distance is 6. <- the ID only appears 4 times, there can't be 6 replicates.
 
+    def drop_sample_key(key):
+        if key.strip() == "":
+            # don't keep blank keys
+            return True
+
+        if key.isnumeric():
+            # if it's a whole number that's an easy win, keep it
+            return False
+
+        if "_" not in key:
+            # if the key is a non-numeric string (567342.0) and doesn't have an underscore like 576433_1, it's no good
+            # yes, the python isnumeric() function above will return false if the string has a decimal point
+            return True
+
+        if key[-1].isalpha():
+            # if it does have an underscore, but ends in a letter like 576433_1a we don't want it
+            return False
+
+        parts = key.split("_")
+        if not parts[0].isnumeric():
+            # if the key looks like 'blank_1' we don't want it
+            return True
+
+        return False
+
     # Keep the original dataframe index for file-line reporting while resetting
     # the filtered dataframe index for duplicate-sequence calculations.
     df["_source_row_index"] = df.index
     df2 = df = df.dropna(subset=[sample_col_name]).drop(
-        # We want to get only values that aren't strings,
-        # unless the string has the underscore divider and does not end in a string (500616_1 good, 500616_1a bad)
-        df.index[df[sample_col_name].map(lambda x: isinstance(x, str) and ("_" not in x or x[-1].isalpha()))]
+        df.index[df[sample_col_name].map(drop_sample_key)]
     ).reset_index(drop=True)
     dups = df2.drop_duplicates(sample_col_name)
     if not dups.empty:
