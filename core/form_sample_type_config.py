@@ -57,6 +57,9 @@ class ExistingConfigForm(forms.Form):
         if header_line:=self.initial.get('header_line', None):
             sample_queryset = sample_queryset.filter(header_line=header_line)
 
+        if sample_column:=self.initial.get('sample_column', None):
+            sample_queryset = sample_queryset.filter(sample_id_column_name__iexact=sample_column)
+
         config_choices = [(c.pk, f"{c.name} - {c.description if c.description else 'No Description'}") for c in sample_queryset]
         self.fields['existing_config'].choices += config_choices
 
@@ -521,6 +524,12 @@ def get_file_config(request, **kwargs):
         existing_config_init = None
         request.session['sample_file'] = None # recache file config details later.
         file_config = initialize_file_config(file, initial=existing_config)
+    except Exception as ex:
+        soup.append(config_placeholder := soup.new_tag("div"))
+        config_placeholder.append(alert := soup.new_tag("div"))
+        alert.attrs['class'] = "alert alert-warning"
+        alert.string = _("Selected configuration doesn't match the selected file.")
+        return HttpResponse(soup)
 
     # cache the configuration details if not set or if the file name changed.
     if request.session.get('sample_file', None) != file.name:
@@ -645,9 +654,9 @@ def get_file_config(request, **kwargs):
         save_form_soup = BeautifulSoup(save_form_html, 'html.parser')
         content_div.append(save_form_soup)
 
-    if existing_config_init is None and column_names:
+    if column_names:
         sample_id_col = file_config.get_sample_id_column()
-        existing_config_init = {}
+        existing_config_init = existing_config_init if existing_config_init else {}
         existing_config_init['file_type'] = file_config.file_type
         existing_config_init['selected_tab'] = file_config.selected_tab
         existing_config_init['header_line'] = file_config.header_line_number
