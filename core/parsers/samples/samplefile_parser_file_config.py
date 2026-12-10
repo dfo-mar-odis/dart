@@ -245,6 +245,9 @@ def parse_sample_file(
     #                   * Third time the row_distance is 6. <- the ID only appears 4 times, there can't be 6 replicates.
 
     def drop_sample_key(key):
+        if isinstance(key, int):
+            return False
+
         if key.strip() == "":
             # don't keep blank keys
             return True
