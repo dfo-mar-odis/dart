@@ -365,24 +365,20 @@ class FileConfigForm(forms.Form):
         # When the file tab or header line number changes everything on div_id_config_details needs to update
 
         ##################### Table Layout #####################
-        tab_header_row = Row(
-            Column(Field('header_line_number', css_class='form-control form-control-sm'))
-        )
-
         self.helper = FormHelper()
         self.helper.form_tag = False
 
         self.helper.layout = Layout(
             Div(
                 Div(
-                    tab_header_row,
-                    Row(
+                    tab_header_row:=Row(
+                        Column(Field('header_line_number', css_class='form-control form-control-sm')),
                         Column(Field('sample_column', css_class='form-select form-select-sm', **update_value_trigger_attrs)),
                         Column(Field('comment_column', css_class='form-select form-select-sm', **update_value_trigger_attrs)),
-                    ),
-                    Row(
-                        Column(Field('allow_replicates', css_class='form-control form-control-sm')),
-                        Column(Field('ignore_blank_sample_ids', css_class='form-control form-control-sm')),
+                        Column(
+                            Field('allow_replicates', css_class='form-control form-control-sm', title=_("Allow duplicated sample IDs to create replicate samples")),
+                            Field('ignore_blank_sample_ids', css_class='form-control form-control-sm', title=_("If a sample ID cell is blank, don't count it as a sample or a replicate")),
+                        )
                     ),
                     css_class='card-body',
                 ),
