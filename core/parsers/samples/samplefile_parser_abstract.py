@@ -1,6 +1,8 @@
 from io import BytesIO
 from typing import Sequence
 
+import pandas as pd
+
 
 class AbstractFileParser:
     content: BytesIO = None
@@ -35,6 +37,9 @@ class AbstractFileParser:
 
         # Check if the row has a reasonable number of columns (e.g., > 3)
         return text_count > len(row) / 2 and len(row) > 3
+
+    def get_dataframe(self, header, selected_tab: int = -1) -> pd.DataFrame:
+        raise NotImplementedError
 
     def __init__(self, content: BytesIO | bytes):
         # Accept an already open file-like object or raw bytes

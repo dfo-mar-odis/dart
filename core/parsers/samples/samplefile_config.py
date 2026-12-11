@@ -2,7 +2,7 @@ from io import BytesIO
 from typing import Self, Sequence
 
 from core.parsers.samples.samplefile_parser_abstract import AbstractFileParser
-from core.parsers.samples.samplefile_parser_csv_or_dat import CSVFileParser
+from core.parsers.samples.samplefile_parser_csv_or_dat import CSVFileParser, DATFileParser
 from core.parsers.samples.samplefile_parser_xls import XLSFileParser
 
 from settingsdb.models import SampleFileConfig, SampleFileConfigColumns
@@ -10,14 +10,18 @@ from settingsdb.models import SampleFileConfig, SampleFileConfigColumns
 FILE_PARSER_REGISTER = {
     'XLS': XLSFileParser,
     'CSV': CSVFileParser,
-    'DAT': CSVFileParser
+    'DAT': DATFileParser
 }
 
 
 def file_config_from_db(db_config: SampleFileConfig, file_name: str, file_content: BytesIO):
     fc = FileConfig(file_name, content=file_content, tab=db_config.tab)
-    fc.set_selected_tab(db_config.tab)
-    fc.set_header_line_number((db_config.header_line or 0) + 1)
+
+    columns = [col.upper() for col in fc.get_column_names()]
+    if db_config.sample_id_column_name.upper() not in columns:
+        raise IndexError("Sample ID not found in config columns")
+
+    fc.set_header_line_number((db_config.header_line or 0))
     # set allow_replicates / ignore_blank_sample_ids mapping
     fc.allow_replicates = db_config.allow_replicates
     fc.ignore_blank_sample_ids = not db_config.allow_blank_sample_ids
@@ -201,6 +205,25 @@ class FileConfig:
     def get_parser(self):
         return self.parser
 
+    def get_dataframe(self):
+        # ask the FileConfig for header line number (fallback to 0)
+        try:
+            header = self.get_header_line_number() - 1
+        except Exception:
+            header = 0
+
+        # pandas expects header as zero-based row index (or None). We assume FileConfig provides a zero-based value.
+        sheet_idx = -1
+        if (self.get_file_type() or "").lower() in ("xls", "xlsx", "xlsm"):
+            # read_excel accepts file-like objects
+            sheet_idx = self.get_selected_tab() if hasattr(self, "get_selected_tab") else 0
+
+        df = self.get_parser().get_dataframe(header=header, selected_tab=sheet_idx)
+
+        # Normalize column names to lowercase stripped strings for matching
+        df.columns = [str(c).strip().lower() for c in df.columns]
+        return df
+
     def __init__(self, filename, content: BytesIO = None, tab: int = -1):
         self.selected_tab = tab
         self.filename = filename
@@ -246,3 +269,15 @@ class FileConfig:
             raise KeyError(f'Sample ID column named {comment_column_name} not found.')
 
         self.set_comment_column(idx)
+
+    def to_dict(self):
+        dictionary = {
+            "header_line": self.get_header_line_number(),
+            "tab": self.get_selected_tab(),
+            "sample_id_column_name": self.get_sample_id_column(),
+            "comment_column_name": self.get_comment_column(),
+            "allow_replicates": self.allow_replicates,
+            "allow_blank_sample_ids": self.ignore_blank_sample_ids
+        }
+
+        return dictionary

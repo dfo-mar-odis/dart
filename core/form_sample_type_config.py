@@ -1,6 +1,4 @@
-import io
 import re
-from http.client import responses
 from io import BytesIO
 from typing import Any
 
@@ -12,7 +10,7 @@ from crispy_forms.utils import render_crispy_form
 from django.db import transaction, IntegrityError
 from django.http import HttpResponse
 from django.template.loader import render_to_string
-from django.urls import path, reverse_lazy
+from django.urls import path, reverse_lazy, reverse
 
 from django import forms
 from django.utils.translation import gettext as _
@@ -22,8 +20,8 @@ from bio_tables.models import BCDataType
 from config.utils import load_svg
 
 from core.forms import AlertSoup, StatusAlert, CollapsableCardSoup
-from core import models as core_models
-from core.parsers.samples.samplefile_config import FileConfig, FileConfigColumns
+from core import models as core_models, forms as core_forms
+from core.parsers.samples.samplefile_config import FileConfig, FileConfigColumns, file_config_from_db
 from core.parsers.samples.samplefile_parser_file_config import parse_sample_file
 
 import logging
@@ -38,20 +36,25 @@ class ExistingConfigForm(forms.Form):
         super().__init__(*args, **kwargs)
 
         existing_config_attrs = {
-            'hx-post': reverse_lazy('core:form_sample_type_get_headers'),
-            'hx-trigger': 'change, update_config_table from:body',
-            'hx-target': '#div_id_config_details',
+            'hx-post': reverse_lazy('core:form_sample_type_get_config_form'),
+            'hx-trigger': 'change, selected_config from:body',
+            'hx-target': '#div_id_config_form',
             #'hx-include': "[existing_config='existing_config']"
         }
 
         config_update_attrs = {
             'hx-get': reverse_lazy('core:form_sample_type_get_existing_config_card'),
             'hx-trigger': 'update_existing_config from:body',
-            'hx-include': "#id_form_load_samples",
+            'hx-include': "#div_id_existing_config",
+            'hx-swap': 'outerHTML',
             'hx-indicator': ".htmx-indicator",
         }
+
         sample_queryset = SampleFileConfig.objects.all()
-        if tab:=self.initial.get('tab', None):
+        if file_type:=self.initial.get('file_type', None):
+            sample_queryset = sample_queryset.filter(file_type__iexact=file_type)
+
+        if (tab:=self.initial.get('tab', None)) and tab >= 0:
             sample_queryset = sample_queryset.filter(tab=tab)
 
         if header_line:=self.initial.get('header_line', None):
@@ -319,7 +322,7 @@ class FileConfigForm(forms.Form):
 
         return file_tab_column
 
-    def __init__(self, file_config: FileConfig = None, *args, **kwargs):
+    def __init__(self, file_config: FileConfig, *args, **kwargs):
 
         initial = kwargs.pop('initial', {})
         self.file_config = file_config
@@ -485,11 +488,59 @@ def get_file_columns(request):
 
     return columns
 
+def _get_init_config(file, existing_config=-1) -> tuple[FileConfig, SampleFileConfig | None]:
+    init_config = None
+    sample_config = None
+    try:
+        if existing_config > 0:
+            sample_config = SampleFileConfig.objects.get(pk=existing_config)
+            init_config = file_config_from_db(sample_config, file.name, file)
+    except Exception as e:
+        # if the config can't be found, fall back to a default config.
+        pass
 
-def get_file_config(request, **kwargs):
+    if init_config is None:
+        init_config = FileConfig(file.name, file)
+
+    return init_config, sample_config
+
+
+def _get_config_table(request, init_config: FileConfig, sample_config: SampleFileConfig | None):
+    if sample_config is None:
+        return ""
+
+    config_rows = []
+    column_names = {column.upper(): {"id": index, "str": column} for index, column in
+                    enumerate(init_config.get_column_names())}
+    column_names["NONE"] = {"id": "", "str": ""}
+    for row in sample_config.config_columns.all():
+
+        datatype = None
+        if row.datatype_id:
+            datatype = BCDataType.objects.get(pk=row.datatype_id)
+
+        val = row.value_column_name.upper()
+        dl_col = row.detection_limit_column_name.upper() if row.detection_limit_column_name else "NONE"
+        qc_col = row.quality_control_column_name.upper() if row.quality_control_column_name else "NONE"
+        config_row = {
+            'config_id': row.pk,
+            'value': column_names.get(val, column_names["NONE"]),
+            'dl': column_names.get(dl_col, column_names["NONE"]),
+            'qc': column_names.get(qc_col, column_names["NONE"]),
+
+            'name_column': row.column_alias if row.column_alias else None,
+            'datatype': datatype.pk if datatype else "",
+            'datatype_method': datatype.method if datatype else "",
+            'datatype_description': datatype.description if datatype else "",
+        }
+
+        config_rows.append(config_row)
+
+    return render_to_string('core/partials/table_samplefile_config.html', request=request, context={"configs": config_rows})
+
+def get_file_config2(request, **kwargs):
     # only one file can be uploaded here at a time.
     file = request.FILES.get('sample_file', None)
-    soup = BeautifulSoup('', 'html.parser')
     if not file:
         # if there's no file we'll clear the session cache so cached headers
         # don't interfere with other files loaded later
@@ -498,185 +549,154 @@ def get_file_config(request, **kwargs):
         if 'sample_file_column_names' in request.session:
             del request.session['sample_file_column_names']
 
-        return HttpResponse(soup)
+        return HttpResponse()
 
-    ############### Set up the Existing Config dropdown ###############
+    soup = BeautifulSoup("", 'html.parser')
 
-    existing_config = None
-    existing_config_init = None
-    if (config_id:=request.POST.get('existing_config', '-1')) != '-1':
-        # If the function is called without a config_id, but has an "existing_config" vlue in the POST variables
-        # we should load the currently selected configuration
-        existing_config = SampleFileConfig.objects.get(pk=int(config_id))
-        existing_config_init = {'existing_config': existing_config.pk}
-
-    try:
-        file_config = initialize_file_config(file, initial=existing_config)
-
-        if existing_config is None:
-            if file_tab := request.POST.get('file_tab', -1):
-                file_config.set_selected_tab(int(file_tab))
-
-            if header_line_number := request.POST.get('header_line_number', -1):
-                file_config.set_header_line_number(int(header_line_number))
-    except ValueError as ex:
-        existing_config = None
-        existing_config_init = None
-        request.session['sample_file'] = None # recache file config details later.
-        file_config = initialize_file_config(file, initial=existing_config)
-    except Exception as ex:
-        soup.append(config_placeholder := soup.new_tag("div"))
-        config_placeholder.append(alert := soup.new_tag("div"))
-        alert.attrs['class'] = "alert alert-warning"
-        alert.string = _("Selected configuration doesn't match the selected file.")
-        return HttpResponse(soup)
-
-    # cache the configuration details if not set or if the file name changed.
-    if request.session.get('sample_file', None) != file.name:
-        try:
-            cache_columns = [(idx, col) for idx, col in enumerate(file_config.get_column_names())]
-            request.session['sample_file'] = file.name
-            request.session['sample_file_tab'] = file_config.get_selected_tab()
-            request.session['sample_file_column_names'] = cache_columns
-        except ValueError as ex:
-            if "ERROR READING XLS FILE: FILE IS NOT A ZIP FILE" in str(ex).upper():
-                soup.append(config_placeholder := soup.new_tag("div"))
-                config_placeholder.append(alert := soup.new_tag("div"))
-                alert.attrs['class'] = "alert alert-warning"
-                alert.string = _("This file may be in an older excel format that can't be read. Open the file in Excel and try saving it in an newer format.")
-                return HttpResponse(soup)
-            elif "NO HEADER LINE FOUND IN THE CSV/DAT FILE" in str(ex).upper():
-                soup.append(config_placeholder := soup.new_tag("div"))
-                config_placeholder.append(alert := soup.new_tag("div"))
-                alert.attrs['class'] = "alert alert-warning"
-                alert.string = _("The header or the data may not be correctly formatted in this file")
-                return HttpResponse(soup)
-            else:
-                raise ex
-
-    soup.append(config_placeholder:=soup.new_tag("div"))
-
-    # create a space for the subforms to add data to a file config
-    content_div = soup.new_tag('div', id='div_id_config_details')
-    soup.append(content_div)
-
-    # make a collapsable card so the forms to create configs aren't always taking up space.
-    expanded = (request.htmx and request.htmx.trigger not in ["id_input_sample_file", "id_existing_config"])
-    add_config_card = CollapsableCardSoup("config_collapse", _("Add/Update Configuration Details"), expanded=expanded)
-    content_div.append(add_config_card)
-
-    add_config_card_content = soup.find(id=add_config_card.get_body_id())
-
-    ############### Set up the File Config subform ###############
-
-    form = FileConfigForm(file_config)
-    html = render_crispy_form(form)
-    add_config_card_content.append(BeautifulSoup(html, 'html.parser'))
-
-    ############### Set up the File Config Row subform ###############
-    # The File Config form specifies what column contains values, detection limits, quality control,
-    # the datatype and adds a label/alias for the row.
-    if file_config.get_header_line_number() is not None:
-        exclude: list[int] = []
-        if sid_col := file_config.get_sample_id_column():
-            exclude.append(sid_col[0])
-        if cid_col := file_config.get_comment_column():
-            exclude.append(cid_col[0])
-
-        column_names = request.session.get('sample_file_column_names', []).copy()
-        exclude.sort(reverse=True)
-        for exclude in exclude:
-            column_names.pop(exclude)
-
-        value_form = FileValueForm(column_names)
-        value_form_html = render_crispy_form(value_form)
-        value_form_soup = BeautifulSoup(value_form_html, 'html.parser')
-        add_config_card_content.append(value_form_soup)
-
-        config_row_context = {}
-        if existing_config:
-            config_rows = []
-            col_names_upper = [c[1].upper() for c in column_names]
-            for row in existing_config.config_columns.all():
-                value_col_name = row.value_column_name.upper()
-                if value_col_name not in col_names_upper:
-                    continue
-
-                value_index = col_names_upper.index(value_col_name)
-                value_col = column_names[value_index]
-
-                dl_col = None
-                dl_col_name = row.detection_limit_column_name
-                if dl_col_name and dl_col_name.upper() in col_names_upper:
-                    dl_col = column_names[col_names_upper.index(dl_col_name.upper())]
-
-                qc_col = None
-                qc_col_name = row.quality_control_column_name
-                if qc_col_name and qc_col_name.upper() in col_names_upper:
-                    qc_col = column_names[col_names_upper.index(qc_col_name.upper())]
-
-                datatype = None
-                if row.datatype_id:
-                    datatype = BCDataType.objects.get(pk=row.datatype_id)
-
-                config_row = {
-                    'config_id': row.pk,
-                    'value_id': value_col[0],
-                    'dl_id': dl_col[0] if dl_col else None,
-                    'qc_id': qc_col[0] if qc_col else None,
-                    'value_column': value_col[1],
-                    'dl_column': dl_col[1] if dl_col else None,
-                    'qc_column': qc_col[1] if qc_col else None,
-                    'name_column': row.column_alias if row.column_alias else None,
-                    'datatype': datatype.pk if datatype else "",
-                    'datatype_method': datatype.method if datatype else "",
-                    'datatype_description': datatype.description if datatype else "",
-                }
-                config_rows.append(config_row)
-            config_row_context['configs'] = config_rows
-            config_table_html = render_to_string('core/partials/table_samplefile_config.html', context=config_row_context, request=request)
-        else:
-            config_table_html = render_to_string('core/partials/table_samplefile_config.html', request=request)
-
-        config_table_soup = BeautifulSoup(config_table_html, 'html.parser')
-        content_div.append(config_table_soup)
-
-        save_form_init = {}
-        if existing_config:
-            save_form_init = {
-                'config_id': existing_config.pk if existing_config.pk else '-1',
-                'config_name': existing_config.name,
-                'config_description': existing_config.description
-            }
-
-        save_form = FileConfigSaveForm(initial=save_form_init)
-        save_form_html = render_crispy_form(save_form)
-        save_form_soup = BeautifulSoup(save_form_html, 'html.parser')
-        content_div.append(save_form_soup)
-
-    if column_names:
-        sample_id_col = file_config.get_sample_id_column()
-        existing_config_init = existing_config_init if existing_config_init else {}
-        existing_config_init['file_type'] = file_config.file_type
-        existing_config_init['selected_tab'] = file_config.selected_tab
-        existing_config_init['header_line'] = file_config.header_line_number
-        existing_config_init['sample_column'] = sample_id_col[1] if sample_id_col else ""
-
-    # Existing Config Form is a dropdown menu to select from pre-existing configs if a config_id is present
     # that is the default selection in the dropdown.
-    existing_config_form = ExistingConfigForm(initial=existing_config_init)
+    config_id = int(request.POST.get("existing_config", -1) or -1)
+    try:
+        file_config, sample_config = _get_init_config(file, config_id)
+
+        request.session['sample_file'] = file.name
+        request.session['sample_file_tab'] = file_config.get_selected_tab()
+        request.session['sample_file_column_names'] = file_config.get_column_names()
+    except Exception as e:
+        alert = core_forms.AlertSoup("config_alert")
+        alert.set_status("danger")
+        alert.add_message(_("Could not read file") + " : " + str(e))
+        soup.append(alert)
+        return HttpResponse(soup)
+
+    initial = {
+        # "file_type": init_config.file_type,
+        "existing_config": config_id if config_id != -1 else None,
+        "tab": file_config.get_selected_tab(),
+        "sample_id_column_name": file_config.get_sample_id_column(),
+        "header_line": file_config.get_header_line_number(),
+    }
+    soup.append(config_placeholder:=soup.new_tag("div", attrs={"id": "div_id_config_select"}))
+    existing_config_form = ExistingConfigForm(initial=initial)
     existing_config_html = render_crispy_form(existing_config_form)
     existing_config_soup = BeautifulSoup(existing_config_html, 'html.parser')
-
     config_placeholder.append(existing_config_soup)
 
-    if request.htmx.target == "div_id_config_details":
-        return HttpResponse(content_div)
+    soup.append(config_form_holder:=soup.new_tag("div", attrs={"id": "div_id_config_form"}))
 
-    # add a spot to insert notifications
-    soup.append(soup.new_tag('div', id='load_sample_notification'))
+    config_form = FileConfigForm(file_config)
+    config_html = render_crispy_form(config_form)
+    config_soup = BeautifulSoup(config_html, 'html.parser')
+    config_form_holder.append(config_soup)
+
+    expanded = (request.htmx and request.htmx.trigger not in ["id_input_sample_file", "id_existing_config"])
+    add_config_card = CollapsableCardSoup("config_collapse", _("Add/Update Configuration Details"), expanded=expanded)
+    add_config_card_content = add_config_card.find(id=add_config_card.get_body_id())
+    config_form_holder.append(add_config_card)
+
+    columns = [(i, c) for i, c in enumerate(file_config.get_column_names())]
+    value_form = FileValueForm(columns)
+    value_form_html = render_crispy_form(value_form)
+    value_form_soup = BeautifulSoup(value_form_html, 'html.parser')
+    add_config_card_content.append(value_form_soup)
+
+    attrs = {
+        "id": "div_id_config_table",
+        "class": "mt-2",
+        'hx-trigger': 'update_config_table from:body',
+        'hx-post': reverse_lazy("core:form_sample_type_get_config_table")
+    }
+    soup.append(table:=soup.new_tag("div", attrs=attrs))
+
+    html = render_to_string('core/partials/table_samplefile_config.html', request=request)
+    table_soup = BeautifulSoup(html, 'html.parser')
+    table.append(table_soup)
+
+    attrs = {
+        "id": "div_id_config_save",
+        "class": "mt-2",
+        'hx-trigger': 'update_config_table from:body',
+        'hx-post': reverse_lazy("core:form_sample_type_get_config_save")
+    }
+    soup.append(save_div:=soup.new_tag("div", attrs=attrs))
+    save_config_form = FileConfigSaveForm()
+    save_config_form_html = render_crispy_form(save_config_form)
+    save_config_form_soup = BeautifulSoup(save_config_form_html, 'html.parser')
+    save_div.append(save_config_form_soup)
+
+    soup.append(soup.new_tag("div", attrs={"id": "load_sample_notification"}))
+    response = HttpResponse(soup)
+    response['HX-Trigger-After-Settle'] = "update_config_table"
+    return response
+
+def get_config_save(request):
+    existing_config_id = int(request.POST.get('existing_config', "-1"))
+    try:
+        existing_config = SampleFileConfig.objects.get(pk=existing_config_id)
+    except SampleFileConfig.DoesNotExist:
+        existing_config = None
+
+    soup = BeautifulSoup("", 'html.parser')
+
+    save_form_init = {}
+    if existing_config:
+        save_form_init = {
+            'config_id': existing_config.pk if existing_config.pk else '-1',
+            'config_name': existing_config.name,
+            'config_description': existing_config.description
+        }
+    save_config_form = FileConfigSaveForm(initial=save_form_init)
+    save_config_form_html = render_crispy_form(save_config_form)
+    save_config_form_soup = BeautifulSoup(save_config_form_html, 'html.parser')
+    soup.append(save_config_form_soup)
+
     return HttpResponse(soup)
 
+def get_config_table(request):
+    file = request.FILES.get('sample_file', None)
+    config_id = int(request.POST.get("existing_config", -1) or -1)
+    init_config, sample_config = _get_init_config(file, config_id)
+
+    soup = BeautifulSoup("", 'html.parser')
+    try:
+        soup.append(_get_config_table(request, init_config, sample_config))
+    except Exception as e:
+        alert = core_forms.AlertSoup("config_table")
+        alert.set_status("danger")
+        alert.add_message(_("The configuration doesn't match file layout"))
+        soup.append(alert)
+
+    return HttpResponse(soup)
+
+def get_config_details_form(request):
+    file = request.FILES.get('sample_file', None)
+
+    # that is the default selection in the dropdown.
+    config_id = int(request.POST.get("existing_config", -1) or -1)
+    init_config, sample_config = _get_init_config(file, config_id)
+
+    soup = BeautifulSoup("", 'html.parser')
+
+    soup.append(config_form_holder:=soup.new_tag("div", attrs={"id": "div_id_config_form"}))
+
+    config_form = FileConfigForm(init_config)
+    config_html = render_crispy_form(config_form)
+    config_soup = BeautifulSoup(config_html, 'html.parser')
+    config_form_holder.append(config_soup)
+
+    expanded = (request.htmx and request.htmx.trigger not in ["id_input_sample_file", "id_existing_config"])
+    add_config_card = CollapsableCardSoup("config_collapse", _("Add/Update Configuration Details"), expanded=expanded)
+    add_config_card_content = add_config_card.find(id=add_config_card.get_body_id())
+    config_form_holder.append(add_config_card)
+
+    columns = [(i, c) for i, c in enumerate(init_config.get_column_names())]
+    value_form = FileValueForm(columns)
+    value_form_html = render_crispy_form(value_form)
+    value_form_soup = BeautifulSoup(value_form_html, 'html.parser')
+    add_config_card_content.append(value_form_soup)
+
+    response = HttpResponse(soup)
+    response['HX-Trigger'] = "update_config_table"
+    return response
 
 def update_value_form(request, **kwargs):
 
@@ -713,52 +733,6 @@ def update_value_form(request, **kwargs):
 
     return HttpResponse(soup.find('div'))
 
-
-def get_config_soup(request) -> BeautifulSoup | None:
-    file = request.FILES.get('sample_file', None)
-    if file:
-        value_column_id = int(request.POST.get('value_column', -1))
-        dl_column_id = int(request.POST.get('detection_limit_column', -1))
-        qc_column_id = int(request.POST.get('quality_control_column', -1))
-
-        columns = get_file_columns(request)
-        value_column_name = columns[value_column_id]
-        dl_column_name = columns[dl_column_id] if dl_column_id > -1 else [-1, ""]
-        qc_column_name = columns[qc_column_id] if qc_column_id > -1 else [-1, ""]
-
-        datatype_id = int(request.POST.get('datatype', -1))
-        try:
-            datatype = None
-            if datatype_id != -1:
-                datatype = BCDataType.objects.get(pk=datatype_id)
-        except BCDataType.DoesNotExist:
-            datatype = BCDataType(method="N/A",
-                                  description="Could not find datatype. You're datatype definitions may need to be updated")
-
-        name_column = request.POST.get('name_column', None)
-        if not name_column and datatype:
-            name_column = datatype.method
-
-        context = {
-            'configs': [{
-                'value_id': value_column_id,
-                'dl_id': dl_column_id,
-                'qc_id': qc_column_id,
-                'value_column': value_column_name[1],
-                'dl_column': dl_column_name[1],
-                'qc_column': qc_column_name[1],
-                'name_column': name_column,
-                'datatype': datatype_id if datatype_id != -1 else "",
-                'datatype_method': datatype.method if datatype else "",
-                'datatype_description': datatype.description if datatype else "",
-            }]
-        }
-        html = render_to_string('core/partials/table_samplefile_config.html', context=context, request=request)
-        return BeautifulSoup(html, 'html.parser')
-
-    return None
-
-
 def validate_config(request, **kwargs):
 
     file = request.FILES.get('sample_file', None)
@@ -783,31 +757,62 @@ def validate_config(request, **kwargs):
 
         form_div = soup.find(id="div_id_sample_value_form_content").find('div')
         form_div.attrs['hx-trigger'] = "load"
-        form_div.attrs['hx-post'] = reverse_lazy("core:form_sample_type_update_to_config")
+        form_div.attrs['hx-post'] = reverse("core:form_sample_type_update_to_config")
         form_div.attrs['hx-target'] = "#table_id_column_configuration_table tbody"
         form_div.attrs['hx-indicator'] = "#div_id_indicator_sample_config"
 
         if request.POST.get(f"config_{form.data['value_column']}", -1) == -1:
             form_div.attrs['hx-swap'] = "beforeend"
-            form_div.attrs['hx-post'] = reverse_lazy("core:form_sample_type_add_to_config")
+            form_div.attrs['hx-post'] = reverse("core:form_sample_type_add_to_config")
 
         response = HttpResponse(soup)
 
-        # response['HX-Trigger'] = f'clear_value_form'
+        # response['HX-Trigger'] = f'update_config_table'
         return response
 
     return HttpResponse(render_crispy_form(form))
+
+def _get_table_row(request, file):
+    value_column_id = request.POST.get('value_column', "-1")
+    dl_col = request.POST.get('detection_limit_column', "-1")
+    qc_col = request.POST.get('quality_control_column', "-1")
+    alias = request.POST.get('name_column', None)
+    datatype_id = request.POST.get('datatype', None)
+    datatype = None
+    if datatype_id:
+        datatype = BCDataType.objects.get(pk=datatype_id)
+
+    file_config, sample_config = _get_init_config(file)
+    column_names = {str(idx): {"id": idx, "str": col} for idx, col in enumerate(file_config.get_column_names())}
+    column_names["-1"] = {"id": "", "str": ""}
+    config_row = {
+        'config_id': value_column_id,
+        'value': column_names.get(value_column_id, column_names["-1"]),
+        'dl': column_names.get(dl_col, column_names["-1"]),
+        'qc': column_names.get(qc_col, column_names["-1"]),
+
+        'name_column': alias if alias else None,
+        'datatype': datatype.pk if datatype else "",
+        'datatype_method': datatype.method if datatype else "",
+        'datatype_description': datatype.description if datatype else "",
+    }
+    html = render_to_string('core/partials/table_samplefile_config.html', request=request,
+                            context={"configs": [config_row]})
+
+    return html
 
 def add_to_config(request, **kwargs):
     file = request.FILES.get('sample_file', None)
     if file:
         value_column_id = int(request.POST.get('value_column', -1))
+
         if f'config_{value_column_id}' in request.POST:
             response = HttpResponse()
             response['HX-Trigger-After-Settle'] = f'update_config_{value_column_id}, update_config_button'
             return response
 
-        soup = get_config_soup(request)
+        html = _get_table_row(request, file)
+        soup = BeautifulSoup(html, 'html.parser')
 
         row = soup.find('tr', id=f'config_{value_column_id}')
         response = HttpResponse(row.find_parent())
@@ -822,7 +827,8 @@ def update_to_config(request, **kwargs):
     if file:
         value_column_id = int(request.POST.get('value_column', -1))
 
-        soup = get_config_soup(request)
+        html = _get_table_row(request, file)
+        soup = BeautifulSoup(html, 'html.parser')
 
         row = soup.find('tr', id=f'config_{value_column_id}')
         response = HttpResponse(row.find_parent())
@@ -1018,9 +1024,14 @@ def get_config_load_button(request):
 
 def get_existing_config_card(request):
     existing_config_init = None
-    if (config_name := request.GET.get('config_name', '')) != '':
-        existing_config = SampleFileConfig.objects.get(name=config_name)
-        existing_config_init = {'existing_config': existing_config.pk}
+    if (config_id := int(request.GET.get('existing_config', '-1'))) != -1:
+        existing_config = SampleFileConfig.objects.get(pk=config_id)
+        existing_config_init = {
+            'existing_config': existing_config.pk,
+            "tab": existing_config.tab,
+            "sample_id_column_name": existing_config.sample_id_column_name,
+            "header_line": existing_config.header_line,
+        }
 
     existing_configs = ExistingConfigForm(initial=existing_config_init)
     html = render_crispy_form(existing_configs)
@@ -1046,13 +1057,13 @@ def create_file_config(request, file_name, content) -> FileConfig:
     for config in configs:
         config_column = FileConfigColumns()
         config_column.value_column = int(request.POST.get(f'config_{config}', '-1'))
-        if (qc := request.POST.get(f'config_{config}_qc_column', 'None')) != 'None':
+        if (qc := request.POST.get(f'config_{config}_qc_column', 'None')) != 'None' and qc != '':
             config_column.quality_control_column = int(qc)
-        if (dl := request.POST.get(f'config_{config}_dl_column', 'None')) != 'None':
+        if (dl := request.POST.get(f'config_{config}_dl_column', 'None')) != 'None' and dl != '':
             config_column.detection_limit_column = int(dl)
-        if (dt := request.POST.get(f'config_{config}_datatype', 'None')) != 'None':
+        if (dt := request.POST.get(f'config_{config}_datatype', 'None')) != 'None' and dt != '':
             config_column.datatype_id = int(dt)
-        if (alias := request.POST.get(f'config_{config}_name_column', 'None')) != 'None':
+        if (alias := request.POST.get(f'config_{config}_name_column', 'None')) != 'None' and alias != '':
             config_column.alias = alias
         file_config.append_config_column(config_column)
 
@@ -1123,7 +1134,10 @@ def load_file(request):
 
 
 url_patterns = [
-    path('sample_config/header/', get_file_config, name='form_sample_type_get_headers'),
+    path('sample_config/header/', get_file_config2, name='form_sample_type_get_headers'),
+    path('sample_config/header/form/', get_config_details_form, name='form_sample_type_get_config_form'),
+    path('sample_config/header/table/', get_config_table, name='form_sample_type_get_config_table'),
+    path('sample_config/header/save/', get_config_save, name='form_sample_type_get_config_save'),
 
     path('sample_config/value/', update_value_form, name='form_sample_type_get_value_form'),
     path('sample_config/value/<int:column_id>/', update_value_form, name='form_sample_type_get_value_form'),

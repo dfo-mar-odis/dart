@@ -18,21 +18,21 @@
             </thead>
             <tbody>
             {% for config in configs %}
-                <tr id="config_{{ config.value_id }}" hx-swap="outerHTML" hx-target="#config_{{ config.value_id }}" hx-trigger="update_config_{{ config.value_id }} from:body" hx-post="{% url 'core:form_sample_type_update_to_config' %}">
+                <tr id="config_{{ config.value.id }}" hx-swap="outerHTML" hx-target="#config_{{ config.value.id }}" hx-trigger="update_config_{{ config.value.id }} from:body" hx-post="{% url 'core:form_sample_type_update_to_config' %}">
                     <td style="width: 2%; white-space: nowrap;">
-                        <button type="button" class="btn btn-sm btn-secondary" hx-swap="innerHTML" hx-post="{% url "core:form_sample_type_get_value_form" config.value_id %}" hx-target="#div_id_sample_value_form_content" hx-indicator="#div_id_indicator_sample_config">{% custom_icon 'pencil-square' %}</button>
-                        <button type="button" class="btn btn-sm btn-danger" hx-swap="delete" hx-confirm="{% trans 'Are you sure?' %}" hx-post="{% url "core:form_sample_type_remove_from_config" config.value_id %}" hx-target="#config_{{ config.value_id }}">{% custom_icon 'dash-square' %}</button>
+                        <button type="button" class="btn btn-sm btn-secondary" hx-swap="innerHTML" hx-post="{% url "core:form_sample_type_get_value_form" config.value.id %}" hx-target="#div_id_sample_value_form_content" hx-indicator="#div_id_indicator_sample_config">{% custom_icon 'pencil-square' %}</button>
+                        <button type="button" class="btn btn-sm btn-danger" hx-swap="delete" hx-confirm="{% trans 'Are you sure?' %}" hx-post="{% url "core:form_sample_type_remove_from_config" config.value.id %}" hx-target="#config_{{ config.value.id }}">{% custom_icon 'dash-square' %}</button>
                     </td>
-                    <input type="hidden" name="configs" value="{{ config.value_id }}">
-                    <input type="hidden" name="config_{{ config.value_id }}" value="{{ config.value_id }}">
-                    <input type="hidden" name="config_{{ config.value_id }}_id" value="{{ config.config_id }}">
-                    <input type="hidden" name="config_{{ config.value_id }}_dl_column" value="{{ config.dl_id }}">
-                    <input type="hidden" name="config_{{ config.value_id }}_qc_column" value="{{ config.qc_id }}">
-                    <input type="hidden" name="config_{{ config.value_id }}_name_column" value="{{ config.name_column }}">
-                    <input type="hidden" name="config_{{ config.value_id }}_datatype" value="{{ config.datatype }}">
-                    <td>{{ config.value_column }}</td>
-                    <td>{{ config.dl_column }}</td>
-                    <td>{{ config.qc_column }}</td>
+                    <input type="hidden" name="configs" value="{{ config.value.id }}">
+                    <input type="hidden" name="config_{{ config.value.id }}" value="{{ config.value.id }}">
+                    <input type="hidden" name="config_{{ config.value.id }}_id" value="{{ config.config_id }}">
+                    <input type="hidden" name="config_{{ config.value.id }}_dl_column" value="{{ config.dl.id }}">
+                    <input type="hidden" name="config_{{ config.value.id }}_qc_column" value="{{ config.qc.id }}">
+                    <input type="hidden" name="config_{{ config.value.id }}_name_column" value="{{ config.name_column }}">
+                    <input type="hidden" name="config_{{ config.value.id }}_datatype" value="{{ config.datatype }}">
+                    <td>{{ config.value.str }}</td>
+                    <td>{{ config.dl.str }}</td>
+                    <td>{{ config.qc.str }}</td>
                     <td>{{ config.name_column }}</td>
                     <td>{{ config.datatype }}</td>
                     <td>{{ config.datatype_method }}</td>

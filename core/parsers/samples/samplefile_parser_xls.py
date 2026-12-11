@@ -2,6 +2,7 @@ from io import BytesIO
 from typing import Sequence
 
 import openpyxl
+import pandas as pd
 
 from core.parsers.samples.samplefile_parser_abstract import AbstractFileParser
 
@@ -91,3 +92,7 @@ class XLSFileParser(AbstractFileParser):
         except Exception as e:
             raise ValueError(f"Error reading Excel file: {e}")
 
+    def get_dataframe(self, header, selected_tab: int = -1) -> pd.DataFrame:
+        fileobj = self.content
+        fileobj.seek(0)
+        return pd.read_excel(fileobj, sheet_name=selected_tab, header=header, engine="openpyxl")

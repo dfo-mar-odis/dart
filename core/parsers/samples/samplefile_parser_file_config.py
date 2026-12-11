@@ -40,9 +40,6 @@ def _read_stream_to_df(file_config: FileConfig) -> pd.DataFrame:
     - file_config.get_selected_tab() (via get_tab_names/selected_tab) used when reading excel
     - file_config.get_header_line_number() returns header row index (used as pandas header)
     """
-    fileobj = file_config.get_parser().content
-    fileobj.seek(0)
-
     ext = (file_config.get_file_type() or "").lower()
     # ask the FileConfig for header line number (fallback to 0)
     try:
@@ -51,15 +48,13 @@ def _read_stream_to_df(file_config: FileConfig) -> pd.DataFrame:
         header = 0
 
     # pandas expects header as zero-based row index (or None). We assume FileConfig provides a zero-based value.
+    sheet_idx = -1
     if ext in ("xls", "xlsx", "xlsm"):
         # read_excel accepts file-like objects
         sheet_idx = file_config.get_selected_tab() if hasattr(file_config, "get_selected_tab") else -1
         # if the FileConfig parser uses names instead of integer, pandas accepts names too; keep integer if available
-        df = pd.read_excel(fileobj, sheet_name=sheet_idx if sheet_idx >= 0 else 0, header=header, engine="openpyxl")
-    else:
-        # CSV-like
-        fileobj.seek(0)
-        df = pd.read_csv(fileobj, header=header, engine="python", dtype=str)
+
+    df = file_config.get_parser().get_dataframe(header, sheet_idx)
 
     # Normalize column names to lowercase stripped strings for matching
     df.columns = [str(c).strip().lower() for c in df.columns]
@@ -245,7 +240,7 @@ def parse_sample_file(
     #                   * Third time the row_distance is 6. <- the ID only appears 4 times, there can't be 6 replicates.
 
     def drop_sample_key(key):
-        if isinstance(key, int):
+        if isinstance(key, int) or isinstance(key, float):
             return False
 
         if key.strip() == "":
@@ -298,8 +293,8 @@ def parse_sample_file(
     replicate_counters: Dict[int, int] = {}
     last_seen_base_id: Optional[int] = None
 
-    mission_sample_types: Dict[(int, int, str), core_models.MissionSampleType] = {}
-    existing_samples: Dict[(int, int), core_models.Sample] = {}
+    mission_sample_types: Dict[tuple[int, int, str], core_models.MissionSampleType] = {}
+    existing_samples: Dict[tuple[int, int], core_models.Sample] = {}
     create_discrete_values: List[core_models.DiscreteSampleValue] = []
 
     # Pre-cache BCDataType lookups -- FileConfig currently doesn't provide datatype ids, so leave empty
