@@ -1,5 +1,4 @@
 import pandas as pd
-import numpy as np
 
 from typing import Optional, Dict, Tuple, Any, List
 from decimal import Decimal
@@ -7,9 +6,10 @@ from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext as _
+from msgpack.fallback import BytesIO
 
 from core import models as core_models
-from core.parsers.samples.samplefile_config import FileConfig, FileConfigColumns
+from core.parsers.samples.samplefile_config import FileConfigData, FileConfigColumns, FILE_PARSER_REGISTER
 
 from bio_tables import models as bio_models
 
@@ -33,31 +33,33 @@ class ParseResult:
         }
 
 
-def _read_stream_to_df(file_config: FileConfig) -> pd.DataFrame:
+def _read_stream_to_df(content: BytesIO | bytes, file_config: FileConfigData) -> pd.DataFrame:
     """
     Read BytesIO into a pandas DataFrame according to the FileConfig.
-    - file_config.get_file_type() -> e.g. 'CSV', 'XLS', 'DAT'
-    - file_config.get_selected_tab() (via get_tab_names/selected_tab) used when reading excel
-    - file_config.get_header_line_number() returns header row index (used as pandas header)
+    - file_config.file_type -> e.g. 'CSV', 'XLS', 'DAT'
+    - file_config.selected_tab (via get_tab_names/selected_tab) used when reading excel
+    - file_config.header_line_number returns header row index (used as pandas header)
     """
-    ext = (file_config.get_file_type() or "").lower()
+    ext = (file_config.file_type or "").upper()
+    stream = BytesIO(content) if isinstance(content, bytes) else content
     # ask the FileConfig for header line number (fallback to 0)
     try:
-        header = file_config.get_header_line_number() - 1
+        header = file_config.header_line_number - 1
     except Exception:
         header = 0
 
     # pandas expects header as zero-based row index (or None). We assume FileConfig provides a zero-based value.
     sheet_idx = -1
-    if ext in ("xls", "xlsx", "xlsm"):
+    if ext[:3] == 'XLS':
+        ext = ext[:3]
         # read_excel accepts file-like objects
-        sheet_idx = file_config.get_selected_tab() if hasattr(file_config, "get_selected_tab") else -1
+        sheet_idx = file_config.selected_tab
         # if the FileConfig parser uses names instead of integer, pandas accepts names too; keep integer if available
 
-    df = file_config.get_parser().get_dataframe(header, sheet_idx)
+    df = FILE_PARSER_REGISTER[ext](stream).get_dataframe(header, sheet_idx)
 
-    # Normalize column names to lowercase stripped strings for matching
-    df.columns = [str(c).strip().lower() for c in df.columns]
+    # Normalize column names to uppercase stripped strings for matching
+    df.columns = [str(c).strip().upper() for c in df.columns]
     return df
 
 
@@ -88,7 +90,7 @@ def _parse_sample_id(cell_value: Any) -> Tuple[int | None, int | None]:
     return int(float(s) if '.' in s else s), None
 
 
-def _get_column_definitions_from_value_columns(file_config: FileConfig) -> List[dict]:
+def _get_column_definitions_from_value_columns(file_config: FileConfigData) -> List[dict]:
     """
     Build a list of dicts:
     { alias, value_col (string), limit_col (string|None), qc_col (string|None), datatype_id (None) }
@@ -96,42 +98,19 @@ def _get_column_definitions_from_value_columns(file_config: FileConfig) -> List[
     - alias: use column name if no alias property available on FileConfigColumns
     """
     col_defs = []
-    column_names = file_config.get_column_names() or []
     value_columns: list[FileConfigColumns] = file_config.value_columns or []
     # normalize list entries to str (preserve original names)
     for idx, vc in enumerate(value_columns):
         # each vc expected to be FileConfigColumns-like with integer attributes
-        value_col_name = None
-        limit_col_name = None
-        qc_col_name = None
         alias = None
         datatype: bio_models.BCDataType | None = None
 
-        # value_column is an index
-        if getattr(vc, "value_column", None) is not None and vc.value_column >= 0:
-            try:
-                value_col_name = str(column_names[vc.value_column]).strip().lower()
-            except Exception:
-                value_col_name = None
 
-        if getattr(vc, "detection_limit_column", None) is not None and vc.detection_limit_column >= 0:
-            try:
-                limit_col_name = str(column_names[vc.detection_limit_column]).strip().lower()
-            except Exception:
-                limit_col_name = None
-
-        if getattr(vc, "quality_control_column", None) is not None and vc.quality_control_column >= 0:
-            try:
-                qc_col_name = str(column_names[vc.quality_control_column]).strip().lower()
-            except Exception:
-                qc_col_name = None
-
-        if getattr(vc, "datatype_id", -1) != -1:
-            try:
-                datatype = bio_models.BCDataType.objects.get(pk=vc.datatype_id)
-            except Exception as ex:
-                logger.exception(ex)
-                datatype = None
+        try:
+            datatype = bio_models.BCDataType.objects.get(pk=vc.datatype_id)
+        except Exception as ex:
+            logger.exception(ex)
+            datatype = None
 
         # If an alias attribute exists on vc, use it; otherwise fall back to the value column name
         if hasattr(vc, "alias"):
@@ -140,13 +119,13 @@ def _get_column_definitions_from_value_columns(file_config: FileConfig) -> List[
             alias = datatype.method
 
         if not alias:
-            alias = value_col_name or f"col_{idx}"
+            alias = vc.value_column.upper or f"COL_{idx}"
 
         col_defs.append({
             "alias": alias,
-            "value_col": value_col_name,
-            "limit_col": limit_col_name,
-            "qc_col": qc_col_name,
+            "value_col": vc.value_column.upper(),
+            "limit_col": vc.detection_limit_column.upper(),
+            "qc_col": vc.quality_control_column.upper(),
             "datatype_id": datatype.pk if datatype else None,
         })
 
@@ -156,7 +135,9 @@ def _get_column_definitions_from_value_columns(file_config: FileConfig) -> List[
 @transaction.atomic
 def parse_sample_file(
     mission: core_models.Mission,
-    file_config: FileConfig,
+    file_name: str,
+    file_config: FileConfigData,
+    content: BytesIO
 ) -> ParseResult:
     """
     Parse a BytesIO stream into core Sample / DiscreteSampleValue records.
@@ -173,12 +154,12 @@ def parse_sample_file(
     result = ParseResult()
 
     try:
-        df = _read_stream_to_df(file_config)
+        df = _read_stream_to_df(content, file_config)
     except Exception as e:
+        logger.exception(e)
         result.errors.append(f"Failed to read file: {e}")
         return result
 
-    file_name = file_config.filename
     mission_file = core_models.MissionFile.objects.get_or_create(
         mission=mission,
         filename=file_name,
@@ -192,11 +173,11 @@ def parse_sample_file(
     mission_file = mission_file[0]
 
     # Determine sample id / comment column names via FileConfig methods
-    sample_col_tuple = file_config.get_sample_id_column() if hasattr(file_config, "get_sample_id_column") else None
-    sample_col_name = sample_col_tuple[1].strip().lower() if sample_col_tuple else None
+    if not file_config.sample_column:
+        raise ValueError(_("Sample ID column was not set"))
 
-    comment_col_tuple = file_config.get_comment_column() if hasattr(file_config, "get_comment_column") else None
-    comment_col_name = comment_col_tuple[1].strip().lower() if comment_col_tuple else None
+    sample_col_name = file_config.sample_column.upper()
+    comment_col_name = file_config.comment_column.upper() if file_config.comment_column else None
 
     # Load configured data columns: must be present as index-based FileConfigColumns on FileConfig.value_columns
     if not getattr(file_config, "value_columns", None):
@@ -302,7 +283,7 @@ def parse_sample_file(
 
     # Iterate rows
     total_rows = df.shape[0]
-    skip_lines = file_config.get_header_line_number()
+    skip_lines = file_config.header_line_number
     for idx, row in df.iterrows():
         row_index = row["_source_row_index"] + skip_lines + 1 # used for debug statements
 

@@ -1,6 +1,5 @@
 import csv
-from io import BytesIO
-from typing import Sequence
+import io
 
 import pandas as pd
 
@@ -8,12 +7,10 @@ from core.parsers.samples.samplefile_parser_abstract import AbstractFileParser
 
 
 class CSVFileParser(AbstractFileParser):
-    tab_names: list = None
+    tab_names: list
     delimiter: str = ","
-    def get_tab_names(self) -> Sequence[str] | None:
-        return None
 
-    def find_header_line(self, selected_tab: int = -1) -> tuple[int, Sequence[str]]:
+    def find_header_line(self, selected_tab: int = -1) -> tuple[int, list[str]]:
         try:
             content_stream = self.content
             content_stream.seek(0)
@@ -38,7 +35,8 @@ class CSVFileParser(AbstractFileParser):
     def get_dataframe(self, header: list, selected_tab: int = -1) -> pd.DataFrame:
         fileobj = self.content
         fileobj.seek(0)
-        return pd.read_csv(fileobj, header=header, engine="python", dtype=str, delimiter=self.delimiter)
+        stream = io.TextIOWrapper(fileobj, encoding='utf-8')
+        return pd.read_csv(stream, header=header, engine="python", dtype=str, delimiter=self.delimiter)
 
 class DATFileParser(CSVFileParser):
     delimiter = "\t"

@@ -1,3 +1,5 @@
+import dataclasses
+import json
 import re
 from io import BytesIO
 from typing import Any
@@ -21,7 +23,7 @@ from config.utils import load_svg
 
 from core.forms import AlertSoup, StatusAlert, CollapsableCardSoup
 from core import models as core_models, forms as core_forms
-from core.parsers.samples.samplefile_config import FileConfig, FileConfigColumns, file_config_from_db
+from core.parsers.samples.samplefile_config import FileConfigData, FileConfigColumns, parse_file
 from core.parsers.samples.samplefile_parser_file_config import parse_sample_file
 
 import logging
@@ -208,7 +210,8 @@ class FileValueForm(forms.Form):
     def get_datatype_filter_row(self) -> Div:
 
         datatype_id_attrs = {
-            'hx-post': reverse_lazy('core:form_sample_type_get_datatype_method'),
+            'hx-get': reverse_lazy('core:form_sample_type_get_datatype_method'),
+            'hx-include': "#div_id_datatype_search",
             'hx-target': "#id_datatype",
             'hx-trigger': "keyup changed delay:1000ms"
         }
@@ -218,12 +221,12 @@ class FileValueForm(forms.Form):
                 Column(Field('datatype_id', css_class='form-control form-control-sm', **datatype_id_attrs), css_class='col-1'),
                 Column(Field('datatype_text_filter', css_class='form-control form-control-sm', **datatype_id_attrs), css_class='col-2'),
                 Column(Field('datatype', css_class='form-select form-select-sm')),
-            ),
+            ), css_id="div_id_datatype_search",
         )
 
         return row
 
-    def __init__(self, column_names: list[tuple[int, str]], datatype_text_filter: str = None, *args, **kwargs):
+    def __init__(self, column_names: list[tuple[int, str]], datatype_text_filter: str | None= None, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
         self.fields['value_column'].choices = [(-1, '--------')] + column_names
@@ -259,11 +262,16 @@ class FileValueForm(forms.Form):
 
         add_button = StrictButton(f"{icon} {load_btn_label}", **attrs, css_class='btn btn-primary btn-sm')
 
+        icon = load_svg("eraser")
+        load_btn_label = _("Clear Form")
         form_attrs = {
-            'hx-post': reverse_lazy('core:form_sample_type_get_value_form'),
-            'hx-trigger': 'clear_value_form from:body',
-            'hx-indicator': "#div_id_indicator_sample_config"
+            'hx-get': reverse_lazy('core:form_sample_type_get_value_form'),
+            'hx-indicator': "#div_id_indicator_sample_config",
+            'hx-target': "#div_id_sample_value_form_content"
         }
+        clear_button = StrictButton(f"{icon} {load_btn_label}", **form_attrs, css_class='btn btn-secondary btn-sm')
+
+        form_attrs['hx-trigger'] = 'clear_value_form from:body'
 
         datatype_filter_row = self.get_datatype_filter_row()
 
@@ -283,7 +291,7 @@ class FileValueForm(forms.Form):
                         Column(Field('name_column', css_class='form-control form-control-sm')),
                     ),
                     Row(
-                        Column(add_button),
+                        Column(add_button, clear_button),
                     ),
                     css_class='card-body',
                 ),
@@ -294,9 +302,9 @@ class FileValueForm(forms.Form):
 
 class FileConfigForm(forms.Form):
 
-    column_names: list[tuple[int, str]] = None
+    column_names: list[tuple[int, str]] = []
 
-    file_config: FileConfig = None
+    file_config: FileConfigData | None = None
     file_tab = forms.ChoiceField(choices=[])
     header_line_number = forms.IntegerField()
 
@@ -309,7 +317,7 @@ class FileConfigForm(forms.Form):
     def get_file_tab_column(self):
         file_tab_column = None
         if self.file_config.file_type == 'XLS':
-            tab_names = self.file_config.get_tab_names()
+            tab_names = self.file_config.tab_names
             self.fields['file_tab'].choices = [(i, name) for i, name in enumerate(tab_names)]
 
             tab_attrs = {
@@ -322,23 +330,23 @@ class FileConfigForm(forms.Form):
 
         return file_tab_column
 
-    def __init__(self, file_config: FileConfig, *args, **kwargs):
+    def __init__(self, file_config: FileConfigData, *args, **kwargs):
 
         initial = kwargs.pop('initial', {})
         self.file_config = file_config
         if 'header_line_number' not in initial:
-            initial['header_line_number'] = file_config.get_header_line_number()
+            initial['header_line_number'] = file_config.header_line_number
 
         if 'file_tab' not in initial:
             initial['file_tab'] = file_config.selected_tab
 
-        if default_sample_column := file_config.get_sample_id_column():
+        if default_sample_column := file_config.sample_column:
             if 'sample_column' not in initial:
-                initial['sample_column'] = default_sample_column[0]
+                initial['sample_column'] = file_config.get_column_position_by_name(default_sample_column)['id']
 
-        if default_comment_column := file_config.get_comment_column():
+        if default_comment_column := file_config.comment_column:
             if 'comment_column' not in initial:
-                initial['comment_column'] = default_comment_column[0]
+                initial['comment_column'] = file_config.get_column_position_by_name(default_comment_column)['id']
 
         if file_config.ignore_blank_sample_ids:
             if 'ignore_blank_sample_ids' not in initial:
@@ -350,7 +358,7 @@ class FileConfigForm(forms.Form):
 
         super().__init__(*args, **kwargs, initial=initial)
 
-        self.column_names = [(col_index, col_name) for col_index, col_name in enumerate(file_config.get_column_names())]
+        self.column_names = [(col_index, col_name) for col_index, col_name in enumerate(file_config.column_names)]
         self.fields['sample_column'].choices = [(-1, '--------')] + self.column_names
         self.fields['comment_column'].choices = [(-1, '--------')] + self.column_names
 
@@ -376,8 +384,8 @@ class FileConfigForm(forms.Form):
                         Column(Field('sample_column', css_class='form-select form-select-sm', **update_value_trigger_attrs)),
                         Column(Field('comment_column', css_class='form-select form-select-sm', **update_value_trigger_attrs)),
                         Column(
-                            Field('allow_replicates', css_class='form-control form-control-sm', title=_("Allow duplicated sample IDs to create replicate samples")),
-                            Field('ignore_blank_sample_ids', css_class='form-control form-control-sm', title=_("If a sample ID cell is blank, don't count it as a sample or a replicate")),
+                            Field('allow_replicates', css_class="input-checkbox", title=_("If yes, duplicated sample IDs will be counted as replicates.\nIf no, duplicated sample IDs will be reported as an error.")),
+                            Field('ignore_blank_sample_ids', css_class="input-checkbox", title=_("If yes, rows with no sample ID will be considered a replicate value.\nIf no, rows with no sample ID will be ignored.")),
                         )
                     ),
                     css_class='card-body',
@@ -390,129 +398,18 @@ class FileConfigForm(forms.Form):
             tab_header_row.fields.insert(0, file_tab_column)
 
 
-def _get_config_details(config_prefix: str, input_dict: dict[str, str], column_names: dict[str, str]) -> dict[str, Any]:
-    value_col_id = input_dict.get(f'{config_prefix}', -1)
-    dl_col_id = input_dict.get(f'{config_prefix}_dl_column', None)
-    qc_col_id = input_dict.get(f'{config_prefix}_qc_column', None)
-    alias_col = input_dict.get(f'{config_prefix}_name_column', None)
-    datatype_col = input_dict.get(f'{config_prefix}_datatype', None)
-
-    value_col = column_names[int(value_col_id)]
-    config_attrs = {
-        'value_column_name': value_col[1],
-        'column_alias': None,
-        'datatype_id': None,
-        'detection_limit_column_name': None,
-        'quality_control_column_name': None,
-    }
-
-    if alias_col and alias_col != 'None':
-        config_attrs['column_alias'] = alias_col
-
-    if datatype_col and datatype_col != 'None':
-        config_attrs['datatype_id'] = datatype_col
-        if config_attrs['column_alias'] is None:
-            datatype = BCDataType.objects.get(pk=datatype_col)
-            config_attrs['column_alias'] = datatype.method
-
-    if dl_col_id and dl_col_id != 'None' and dl_col_id != '-1':
-        dl_col = column_names[int(dl_col_id)]
-        config_attrs['detection_limit_column_name'] = dl_col[1]
-
-    if qc_col_id and qc_col_id != 'None' and qc_col_id != '-1':
-        qc_col = column_names[int(qc_col_id)]
-        config_attrs['quality_control_column_name'] = qc_col[1]
-
-    return config_attrs
-
-
-def initialize_file_config(file, initial: SampleFileConfig = None) -> FileConfig:
-    # Create and populate the FileConfig object that holds all the parsing information. This object is like the
-    # settingsdb.models.SampleFileConfig object with the settingsdb.models.SampleFileConfigColumns, but it is a
-    # transient object that doesn't get saved.
-    file_config = FileConfig(file.name, file)
-
-    if initial:
-        # check if the file has a tab specified by the initial sample config
-        tabs = file_config.get_tab_names()
-        if (initial.tab == -1 and tabs is not None) or (tabs and initial.tab > len(tabs)):
-            raise AttributeError(f'Initial tab {initial.tab} does not exist')
-
-        # check if header line the parser thinks should be the header line matches the input header_line
-        file_config.set_selected_tab(initial.tab)
-
-        if file_config.get_parser().find_header_line()[0] != initial.header_line:
-            raise AttributeError(f'Initial header line {initial.header_line} does not match expected header')
-
-        file_config.set_header_line_number(initial.header_line)
-
-        file_config.allow_replicates = initial.allow_replicates
-        file_config.ignore_blank_sample_ids = not initial.allow_blank_sample_ids
-        if initial.sample_id_column_name:
-            file_config.set_sample_id_column_by_name(initial.sample_id_column_name)
-        if initial.comment_column_name:
-            file_config.set_comment_column_by_name(initial.comment_column_name)
-
-    return file_config
-
-
-def get_file_columns(request):
-    recache = False
-    if 'sample_file_column_names' not in request.session or 'sample_file' not in request.session or 'sample_file_tab' not in request.session:
-        recache = True
-    elif request.FILES.get('sample_file', None) is not None:
-        file = request.FILES.get('sample_file', None)
-        if request.session.get('sample_file', None) != file.name or request.session.get('sample_file_tab', None) != int(request.POST.get('file_tab', -1)):
-            recache = True
-
-    if recache:
-        file = request.FILES.get('sample_file', None)
-        file_config = initialize_file_config(file)
-        if header_line_number := request.POST.get('header_line_number', -1):
-            file_config.set_header_line_number(int(header_line_number))
-
-        if file_tab := request.POST.get('file_tab', -1):
-            file_config.set_selected_tab(int(file_tab))
-
-        # cache the configuration details if not set or if the file name changed.
-        cache_columns = [(idx, col) for idx, col in enumerate(file_config.get_column_names())]
-        request.session['sample_file'] = file.name
-        request.session['sample_file_tab'] = file_config.get_selected_tab()
-        request.session['sample_file_column_names'] = cache_columns
-
-    columns = request.session.get('sample_file_column_names', []).copy()
-
-    return columns
-
-def _get_init_config(file, existing_config=-1) -> tuple[FileConfig, SampleFileConfig | None]:
-    init_config = None
-    sample_config = None
-    try:
-        if existing_config > 0:
-            sample_config = SampleFileConfig.objects.get(pk=existing_config)
-            init_config = file_config_from_db(sample_config, file.name, file)
-    except Exception as e:
-        # if the config can't be found, fall back to a default config.
-        pass
-
-    if init_config is None:
-        init_config = FileConfig(file.name, file)
-
-    return init_config, sample_config
-
-
-def _get_config_table(request, init_config: FileConfig, sample_config: SampleFileConfig | None):
+def _get_config_table(request, init_config: FileConfigData, sample_config: SampleFileConfig | None):
     if sample_config is None:
-        return ""
+        return render_to_string('core/partials/table_samplefile_config.html', request=request)
 
     config_rows = []
     column_names = {column.upper(): {"id": index, "str": column} for index, column in
-                    enumerate(init_config.get_column_names())}
+                    enumerate(init_config.column_names)}
     column_names["NONE"] = {"id": "", "str": ""}
     for row in sample_config.config_columns.all():
 
         datatype = None
-        if row.datatype_id:
+        if row.datatype_id and row.datatype_id > 0:
             datatype = BCDataType.objects.get(pk=row.datatype_id)
 
         val = row.value_column_name.upper()
@@ -534,7 +431,16 @@ def _get_config_table(request, init_config: FileConfig, sample_config: SampleFil
 
     return render_to_string('core/partials/table_samplefile_config.html', request=request, context={"configs": config_rows})
 
-def get_file_config2(request, **kwargs):
+def _sample_config_to_file_config(sample_config_id: int, file_tab, file_columns):
+    sample_config = SampleFileConfig.objects.get(pk=sample_config_id)
+    sample_config_file_config = FileConfigData(
+        sample_config.name, file_tab, file_columns, sample_config.sample_id_column_name,
+        sample_config.comment_column_name, sample_config.tab, sample_config.header_line,
+        not sample_config.allow_blank_sample_ids, sample_config.allow_replicates
+    )
+    return sample_config_file_config
+
+def get_file_config(request, **kwargs):
     # only one file can be uploaded here at a time.
     file = request.FILES.get('sample_file', None)
     if not file:
@@ -542,8 +448,8 @@ def get_file_config2(request, **kwargs):
         # don't interfere with other files loaded later
         if 'sample_file' in request.session:
             del request.session['sample_file']
-        if 'sample_file_column_names' in request.session:
-            del request.session['sample_file_column_names']
+        if 'sample_file_definition' in request.session:
+            del request.session['sample_file_definition']
 
         return HttpResponse()
 
@@ -552,11 +458,11 @@ def get_file_config2(request, **kwargs):
     # that is the default selection in the dropdown.
     config_id = int(request.POST.get("existing_config", -1) or -1)
     try:
-        file_config, sample_config = _get_init_config(file, config_id)
-
+        file_config = parse_file(file.name, file)
+        if config_id > 0:
+            file_config = _sample_config_to_file_config(config_id, file_config.tab_names, file_config.column_names)
         request.session['sample_file'] = file.name
-        request.session['sample_file_tab'] = file_config.get_selected_tab()
-        request.session['sample_file_column_names'] = file_config.get_column_names()
+        request.session['file_config'] = json.dumps(dataclasses.asdict(file_config))
     except Exception as e:
         alert = core_forms.AlertSoup("config_alert")
         alert.set_status("danger")
@@ -564,12 +470,17 @@ def get_file_config2(request, **kwargs):
         soup.append(alert)
         return HttpResponse(soup)
 
+    ext = file.name.rsplit('.')[-1].upper()
+    ext = "XLS" if ext.startswith('XLS') else ext
+
     initial = {
         # "file_type": init_config.file_type,
         "existing_config": config_id if config_id != -1 else None,
-        "tab": file_config.get_selected_tab(),
-        "sample_id_column_name": file_config.get_sample_id_column(),
-        "header_line": file_config.get_header_line_number(),
+        "file_type": ext,
+        "tab": file_config.selected_tab,
+        "sample_id_column_name": file_config.sample_column,
+        "header_line": file_config.header_line_number,
+        "columns": file_config.column_names
     }
     soup.append(config_placeholder:=soup.new_tag("div", attrs={"id": "div_id_config_select"}))
     existing_config_form = ExistingConfigForm(initial=initial)
@@ -589,8 +500,8 @@ def get_file_config2(request, **kwargs):
     add_config_card_content = add_config_card.find(id=add_config_card.get_body_id())
     config_form_holder.append(add_config_card)
 
-    columns = [(i, c) for i, c in enumerate(file_config.get_column_names())]
-    value_form = FileValueForm(columns)
+    column_names = _get_file_value_columns(file_config)
+    value_form = FileValueForm(column_names)
     value_form_html = render_crispy_form(value_form)
     value_form_soup = BeautifulSoup(value_form_html, 'html.parser')
     add_config_card_content.append(value_form_soup)
@@ -599,7 +510,8 @@ def get_file_config2(request, **kwargs):
         "id": "div_id_config_table",
         "class": "mt-2",
         'hx-trigger': 'update_config_table from:body',
-        'hx-post': reverse_lazy("core:form_sample_type_get_config_table")
+        'hx-include': "#id_form_load_samples",
+        'hx-get': reverse_lazy("core:form_sample_type_get_config_table")
     }
     soup.append(table:=soup.new_tag("div", attrs=attrs))
 
@@ -648,13 +560,14 @@ def get_config_save(request):
     return HttpResponse(soup)
 
 def get_config_table(request):
-    file = request.FILES.get('sample_file', None)
-    config_id = int(request.POST.get("existing_config", -1) or -1)
-    init_config, sample_config = _get_init_config(file, config_id)
+    config_id = int(request.GET.get("existing_config", -1) or -1)
+    init_config = request.session.get("file_config")
+    file_config = FileConfigData(**json.loads(init_config))
+    sample_config = SampleFileConfig.objects.get(pk=config_id) if config_id > 0 else None
 
     soup = BeautifulSoup("", 'html.parser')
     try:
-        soup.append(_get_config_table(request, init_config, sample_config))
+        soup.append(_get_config_table(request, file_config, sample_config))
     except Exception as e:
         alert = core_forms.AlertSoup("config_table")
         alert.set_status("danger")
@@ -663,18 +576,20 @@ def get_config_table(request):
 
     return HttpResponse(soup)
 
-def get_config_details_form(request):
-    file = request.FILES.get('sample_file', None)
-
-    # that is the default selection in the dropdown.
-    config_id = int(request.POST.get("existing_config", -1) or -1)
-    init_config, sample_config = _get_init_config(file, config_id)
-
+def get_config_details_form(request, **kwargs):
+    init_config = request.session.get("file_config")
+    file_config = FileConfigData(**json.loads(init_config))
     soup = BeautifulSoup("", 'html.parser')
 
     soup.append(config_form_holder:=soup.new_tag("div", attrs={"id": "div_id_config_form"}))
 
-    config_form = FileConfigForm(init_config)
+    existing_config_id = int(request.POST.get('existing_config', "-1"))
+    if existing_config_id > 0:
+        sample_config_file_config = _sample_config_to_file_config(existing_config_id, file_config.tab_names, file_config.column_names)
+        config_form = FileConfigForm(sample_config_file_config)
+    else:
+        config_form = FileConfigForm(file_config)
+
     config_html = render_crispy_form(config_form)
     config_soup = BeautifulSoup(config_html, 'html.parser')
     config_form_holder.append(config_soup)
@@ -684,8 +599,8 @@ def get_config_details_form(request):
     add_config_card_content = add_config_card.find(id=add_config_card.get_body_id())
     config_form_holder.append(add_config_card)
 
-    columns = [(i, c) for i, c in enumerate(init_config.get_column_names())]
-    value_form = FileValueForm(columns)
+    column_names = _get_file_value_columns(file_config)
+    value_form = FileValueForm(column_names)
     value_form_html = render_crispy_form(value_form)
     value_form_soup = BeautifulSoup(value_form_html, 'html.parser')
     add_config_card_content.append(value_form_soup)
@@ -694,34 +609,53 @@ def get_config_details_form(request):
     response['HX-Trigger'] = "update_config_table"
     return response
 
+def _get_file_value_columns(file_config: FileConfigData) -> list[tuple[int, str]]:
+    column_names = list(enumerate(file_config.column_names))
+    exclude = []
+    if file_config.sample_column:
+        sample_id_col = file_config.get_column_position_by_name(file_config.sample_column)
+        exclude.append((sample_id_col['id'], sample_id_col['str']))
+
+    if file_config.comment_column:
+        comment_col = file_config.get_column_position_by_name(file_config.comment_column)
+        exclude.append((comment_col['id'], comment_col['str']))
+
+    # we don't want the user to pick the column being used for either the sample or comment columns
+    for ex in exclude:
+        if ex in column_names:
+            column_names.remove(ex)
+
+    return column_names
+
 def update_value_form(request, **kwargs):
 
     # This is called when the user changes the file tab or header line number. It will return an updated value form with the new column names.
-    exclude = []
-    if (sample_id_index := int(request.POST.get('sample_column', -1))) != -1:
-        exclude.append(sample_id_index)
+    init_config = request.session.get("file_config")
+    file_config = FileConfigData(**json.loads(init_config))
 
-    if (comment_index := int(request.POST.get('comment_column', -1))) != -1:
-        if comment_index not in exclude:
-            exclude.append(comment_index)
+    def set_column(column_name):
+        column_id = int(request.POST.get(column_name, "-1"))
+        column = file_config.get_column_position_by_index(column_id)['str']
+        setattr(file_config, column_name, column.upper())
+        request.session["file_config"] = json.dumps(dataclasses.asdict(file_config))
 
-    column_names = get_file_columns(request)
+    if 'sample_column' in request.POST:
+        set_column('sample_column')
 
-    # we don't want the user to pick the column being used for either the sample or comment columns
-    exclude.sort(reverse=True)
-    for exclude in exclude:
-        column_names.pop(exclude)
+    if 'comment_column' in request.POST:
+        set_column('comment_column')
 
     initial = {}
     if 'column_id' in kwargs:
         prefix = f'config_{kwargs["column_id"]}'
         initial['config'] = f"#{prefix}"
-        initial['value_column'] = request.POST.get(prefix, None)
-        initial['detection_limit_column'] = request.POST.get(f"{prefix}_dl_column", None)
-        initial['quality_control_column'] = request.POST.get(f"{prefix}_qc_column", None)
+        initial['value_column'] = file_config.get_column_position_by_name(request.POST.get(prefix, None))['id']
+        initial['detection_limit_column'] = file_config.get_column_position_by_name(request.POST.get(f"{prefix}_dl_column", None))['id']
+        initial['quality_control_column'] = file_config.get_column_position_by_name(request.POST.get(f"{prefix}_qc_column", None))['id']
         initial['name_column'] = request.POST.get(f'{prefix}_name_column', None)
         initial['datatype'] = request.POST.get(f'{prefix}_datatype', None)
 
+    column_names = _get_file_value_columns(file_config)
     value_form = FileValueForm(column_names, initial=initial)
 
     value_form_html = render_crispy_form(value_form)
@@ -731,13 +665,15 @@ def update_value_form(request, **kwargs):
 
 def validate_config(request, **kwargs):
 
-    file = request.FILES.get('sample_file', None)
-    if not file:
-        soup = AlertSoup('validate_config_form')
-        soup.set_status('danger').add_message(_("No file was selected."))
+    init_config = request.session.get("file_config")
+    file_config = FileConfigData(**json.loads(init_config))
+    column_names = _get_file_value_columns(file_config)
+
+    if request.method == "GET":
+        form = FileValueForm(column_names)
+        soup = BeautifulSoup(render_crispy_form(form), "html.parser")
         return HttpResponse(soup)
 
-    column_names = get_file_columns(request)
     if 'column_id' in kwargs:
         form = FileValueForm(column_names, data=request.POST, initial={'config': f"config_{kwargs['column_id']}"})
     else:
@@ -773,13 +709,14 @@ def _get_table_row(request, file):
     dl_col = request.POST.get('detection_limit_column', "-1")
     qc_col = request.POST.get('quality_control_column', "-1")
     alias = request.POST.get('name_column', None)
-    datatype_id = request.POST.get('datatype', None)
+    datatype_id = int(request.POST.get('datatype', "-1"))
     datatype = None
-    if datatype_id:
+    if datatype_id > 0:
         datatype = BCDataType.objects.get(pk=datatype_id)
 
-    file_config, sample_config = _get_init_config(file)
-    column_names = {str(idx): {"id": idx, "str": col} for idx, col in enumerate(file_config.get_column_names())}
+    init_config = request.session.get("file_config")
+    file_config = FileConfigData(**json.loads(init_config))
+    column_names = {str(idx): {"id": idx, "str": col} for idx, col in enumerate(file_config.column_names)}
     column_names["-1"] = {"id": "", "str": ""}
     config_row = {
         'config_id': value_column_id,
@@ -845,27 +782,39 @@ def remove_from_config(request, column_id):
 
 
 def update_to_datatype_description_field(request):
-    file = request.FILES.get('sample_file', None)
-    if file:
-        initial = {}
-        column_names = get_file_columns(request)
-        datatype_id = request.POST.get('datatype_id', '')
-        if datatype_id != '':
-            initial['datatype'] = int(datatype_id)
+    initial = {}
+    init_config = request.session.get("file_config")
+    file_config = FileConfigData(**json.loads(init_config))
 
-        datatype_text_filter = request.POST.get('datatype_text_filter', None)
+    datatype_id = request.GET.get('datatype_id', '')
+    if datatype_id != '':
+        initial['datatype'] = int(datatype_id)
 
-        value_form = FileValueForm(column_names, datatype_text_filter=datatype_text_filter, initial=initial)
-        html = render_crispy_form(value_form)
-        soup = BeautifulSoup(html, 'html.parser')
+    datatype_text_filter = request.GET.get('datatype_text_filter', None)
 
-        return HttpResponse(soup.find(id="id_datatype"))
+    column_names = _get_file_value_columns(file_config)
+    value_form = FileValueForm(column_names, datatype_text_filter=datatype_text_filter, initial=initial)
+    html = render_crispy_form(value_form)
+    soup = BeautifulSoup(html, 'html.parser')
 
-    return HttpResponse()
+    return HttpResponse(soup.find(id="id_datatype"))
 
+
+def _get_config_details(prefix: str, vars: dict[str, str], column_names: tuple[int, str]) -> dict[str, Any]:
+    config: dict[str, Any] = {
+        "column_alias": vars.get(f"{prefix}_name_column"),
+        "value_column_name": vars.get(f"{prefix}"),
+        "detection_limit_column_name": vars.get(f"{prefix}_dl_column") or -1,
+        "quality_control_column_name": vars.get(f"{prefix}_qc_column") or -1,
+        "datatype_id": vars.get(f"{prefix}_datatype") or -1,
+    }
+
+    return config
 
 def create_sample_config_columns(request, sample_config) -> None:
-    column_names = get_file_columns(request)
+    init_config = request.session.get("file_config")
+    file_config = FileConfigData(**json.loads(init_config))
+    column_names = list(enumerate(file_config.column_names))
 
     with transaction.atomic():
         configs = request.POST.getlist('configs', [])
@@ -895,12 +844,13 @@ def validate_delete_config(request):
 
 
 def validate_save_config(request):
-    file = request.FILES.get('sample_file', None)
+    init_config = request.session.get("file_config")
+    file_config = FileConfigData(**json.loads(init_config))
 
     save_form = FileConfigSaveForm(data=request.POST)
     update_table = False
     alert_soup = None
-    if not file:
+    if not file_config:
         crispy_html = render_crispy_form(save_form)
         soup = BeautifulSoup(crispy_html, 'html.parser')
 
@@ -913,11 +863,15 @@ def validate_save_config(request):
     if save_form.is_valid():
         # Validate the config name is unique and isn't already in settingsdb.models.SampleFileConfig
         # Validate file type (required), header line (required), sample ID column (required), comment column (optional)
-        column_names = get_file_columns(request)
+        column_names = list(enumerate(file_config.column_names))
 
         sample_id_col = int(request.POST.get('sample_column', -1))
         comment_col = int(request.POST.get('comment_column', -1))
-        file_type = request.POST.get('file_type', '')
+        file_type = request.session.get("sample_file")
+        if file_type:
+            file_type = file_type.rsplit(".")[-1].upper()
+            file_type = "XLS" if file_type[:3].startswith('XLS') else file_type
+
         allow_replicates = bool(request.POST.get('allow_replicates', True))
         ignore_blank_samples = bool(request.POST.get('ignore_blank_sample_ids', False))
 
@@ -1024,6 +978,7 @@ def get_existing_config_card(request):
         existing_config = SampleFileConfig.objects.get(pk=config_id)
         existing_config_init = {
             'existing_config': existing_config.pk,
+            'file_type': existing_config.file_type,
             "tab": existing_config.tab,
             "sample_id_column_name": existing_config.sample_id_column_name,
             "header_line": existing_config.header_line,
@@ -1032,39 +987,6 @@ def get_existing_config_card(request):
     existing_configs = ExistingConfigForm(initial=existing_config_init)
     html = render_crispy_form(existing_configs)
     return HttpResponse(html)
-
-
-def create_file_config(request, file_name, content) -> FileConfig:
-    tab_number = int(request.POST.get('file_tab', -1) or -1)
-    header_line = int(request.POST.get('header_line_number', -1) or -1)
-    sample_id_col = int(request.POST.get('sample_column', -1))
-    comment_col = int(request.POST.get('comment_column', -1))
-    allow_replicates = bool(request.POST.get('allow_replicates', True))
-    ignore_blank_sample_ids = bool(request.POST.get('ignore_blank_sample_ids', False))
-
-    file_config = FileConfig(file_name, content, tab_number)
-    file_config.set_header_line_number(header_line)
-    file_config.set_sample_id_column(sample_id_col)
-    file_config.set_comment_column(comment_col)
-    file_config.allow_replicates = allow_replicates
-    file_config.ignore_blank_sample_ids = ignore_blank_sample_ids
-
-    configs = request.POST.getlist('configs')
-    for config in configs:
-        config_column = FileConfigColumns()
-        config_column.value_column = int(request.POST.get(f'config_{config}', '-1'))
-        if (qc := request.POST.get(f'config_{config}_qc_column', 'None')) != 'None' and qc != '':
-            config_column.quality_control_column = int(qc)
-        if (dl := request.POST.get(f'config_{config}_dl_column', 'None')) != 'None' and dl != '':
-            config_column.detection_limit_column = int(dl)
-        if (dt := request.POST.get(f'config_{config}_datatype', 'None')) != 'None' and dt != '':
-            config_column.datatype_id = int(dt)
-        if (alias := request.POST.get(f'config_{config}_name_column', 'None')) != 'None' and alias != '':
-            config_column.alias = alias
-        file_config.append_config_column(config_column)
-
-    return file_config
-
 
 def split_row_error(message: str):
     match = re.match(r"^Row\s+(\d+)(?:\s+.*)?\s*:\s*(.*)$", message.strip())
@@ -1092,12 +1014,28 @@ def load_file(request):
     mission_id = int(request.POST.get('mission_id', '-1') or "-1")
     mission = core_models.Mission.objects.get(pk=mission_id)
     file = request.FILES.get('sample_file', None)
-    file_content = BytesIO(file.read())
+    init_config = request.session.get('file_config')
+    file_config: FileConfigData = FileConfigData(**json.loads(init_config))
 
-    file_config = create_file_config(request, file.name, file_content)
+    config_columns = request.POST.getlist("configs")
+    file_config_cols: list[FileConfigColumns] = []
+    for config_id in config_columns:
+        datatype_id = int(request.POST.get(f"config_{config_id}_datatype", "-1") or -1)
+        datatype = BCDataType.objects.get(pk=datatype_id) if datatype_id > 0 else None
+
+        value_column = request.POST.get(f"config_{config_id}")
+        detection_limit_column = request.POST.get(f"config_{config_id}_dl_column", None)
+        quality_control_column = request.POST.get(f"config_{config_id}_qc_column", None)
+        alias = request.POST.get(f"config_{config_id}_name_column")
+        alias = datatype.method if alias == "None" else None
+
+        config_col = FileConfigColumns(alias, value_column, detection_limit_column, quality_control_column, datatype_id)
+        file_config_cols.append(config_col)
+
+    file_config.value_columns = file_config_cols
 
     try:
-        results = parse_sample_file(mission, file_config)
+        results = parse_sample_file(mission, file.name, file_config, file)
     except Exception as e:
         logger.exception(e)
 
@@ -1130,7 +1068,7 @@ def load_file(request):
 
 
 url_patterns = [
-    path('sample_config/header/', get_file_config2, name='form_sample_type_get_headers'),
+    path('sample_config/header/', get_file_config, name='form_sample_type_get_headers'),
     path('sample_config/header/form/', get_config_details_form, name='form_sample_type_get_config_form'),
     path('sample_config/header/table/', get_config_table, name='form_sample_type_get_config_table'),
     path('sample_config/header/save/', get_config_save, name='form_sample_type_get_config_save'),

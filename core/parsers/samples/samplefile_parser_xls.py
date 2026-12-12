@@ -8,7 +8,7 @@ from core.parsers.samples.samplefile_parser_abstract import AbstractFileParser
 
 
 class XLSFileParser(AbstractFileParser):
-    tab_names: list = None
+    tab_names: list = []
 
     def _trim_row_values(self, row: Sequence) -> list:
         """
@@ -39,7 +39,7 @@ class XLSFileParser(AbstractFileParser):
         except Exception as e:
             raise ValueError(f"Error reading XLS file: {e}")
 
-    def _find_header_line(self, tab_name: str) -> tuple[int, Sequence[str]] | None:
+    def _find_header_line(self, tab_name: str) -> tuple[int, list[str]] | None:
         try:
             workbook = openpyxl.load_workbook(self.content, read_only=True)
             sheet = workbook[tab_name]
@@ -55,7 +55,7 @@ class XLSFileParser(AbstractFileParser):
         except Exception as e:
             raise ValueError(f"Error processing Excel file: {e}")
 
-    def find_header_line(self, selected_tab: int = -1) -> tuple[int, Sequence[str]]:
+    def find_header_line(self, selected_tab: int = -1) -> tuple[int, list[str]]:
         tab_names = self.get_tab_names()
 
         if selected_tab > -1:
@@ -73,7 +73,7 @@ class XLSFileParser(AbstractFileParser):
 
         raise ValueError("No header line found in the Excel file")
 
-    def get_column_names(self, line: int, selected_tab: int = -1) -> Sequence[str]:
+    def get_column_names(self, line: int, selected_tab: int = -1) -> list[str]:
         tab_names = self.get_tab_names()
         tab_name = tab_names[selected_tab] if selected_tab != -1 and selected_tab < len(tab_names) else tab_names[0]
         try:

@@ -19,7 +19,7 @@ dependencies = [
     # See https://docs.allauth.org/en/latest/release-notes/recent.html
     "django-allauth>=65.0",
     # tweaking of django forms
-    "django-crispy-forms",
+    "django-crispy-forms==2.7",
     "crispy-bootstrap5",
     # django-filters is used for easily creating filter pages
     "django-filter==2.4.0",
