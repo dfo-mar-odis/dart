@@ -9,7 +9,7 @@ from django.utils.translation import gettext as _
 from msgpack.fallback import BytesIO
 
 from core import models as core_models
-from core.parsers.samples.samplefile_config import FileConfigData, FileConfigColumns, FILE_PARSER_REGISTER
+from core.parsers.samples.samplefile_config import FileConfig, FileConfigColumns, FILE_PARSER_REGISTER
 
 from bio_tables import models as bio_models
 
@@ -33,7 +33,7 @@ class ParseResult:
         }
 
 
-def _read_stream_to_df(content: BytesIO | bytes, file_config: FileConfigData) -> pd.DataFrame:
+def _read_stream_to_df(content: BytesIO | bytes, file_config: FileConfig) -> pd.DataFrame:
     """
     Read BytesIO into a pandas DataFrame according to the FileConfig.
     - file_config.file_type -> e.g. 'CSV', 'XLS', 'DAT'
@@ -90,7 +90,7 @@ def _parse_sample_id(cell_value: Any) -> Tuple[int | None, int | None]:
     return int(float(s) if '.' in s else s), None
 
 
-def _get_column_definitions_from_value_columns(file_config: FileConfigData) -> List[dict]:
+def _get_column_definitions_from_value_columns(file_config: FileConfig) -> List[dict]:
     """
     Build a list of dicts:
     { alias, value_col (string), limit_col (string|None), qc_col (string|None), datatype_id (None) }
@@ -136,7 +136,7 @@ def _get_column_definitions_from_value_columns(file_config: FileConfigData) -> L
 def parse_sample_file(
     mission: core_models.Mission,
     file_name: str,
-    file_config: FileConfigData,
+    file_config: FileConfig,
     content: BytesIO
 ) -> ParseResult:
     """

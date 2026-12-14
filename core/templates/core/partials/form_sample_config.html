@@ -10,7 +10,7 @@
             <input id="id_input_sample_file" class="form-control form-control-sm"
                    type="file" name="sample_file" accept=".dat,.csv,.xls,.xlsx,.xlsm"
                    hx-trigger="change, reload_sample_file from:body"
-                   hx-post="{% url 'core:form_sample_type_get_headers' %}"
+                   hx-post="{% url 'core:form_sample_type_init' %}"
                    hx-indicator="#div_id_indicator_sample_config"
                    hx-target="#div_id_sample_config_form_content"
             />
