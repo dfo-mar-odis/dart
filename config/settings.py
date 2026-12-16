@@ -44,15 +44,21 @@ environ.Env.read_env(os.path.join(BASE_DIR, '.env'))
 # sys.modules['cx_Oracle'] = oracledb
 # oracledb.init_oracle_client(lib_dir=env('ORACLE_INSTANT_CLIENT_PATH'))
 DEBUG = env.bool('DEBUG', default=True)
-import oracledb
 try:
+    import oracledb
     oracledb.init_oracle_client()
-except DatabaseError as e:
+except oracledb.DatabaseError as e:
     if not DEBUG:
-        print("===========================================================================")
-        print("Dart 4.2.0+ requires Oracle Instant Client, which could not be initialized.")
-        print("Oracle Instant Client 12+ can be installed from the DFO software center.")
-        print("===========================================================================")
+        err_str = str(e)
+        str_1 = "Dart 4.2.0+ requires Oracle Instant Client, which could not be initialized."
+        str_2 = "Check the the DFO software center for the latest version of the Client."
+        str_max = max(len(err_str), len(str_1), len(str_2))+2
+        divider_str = "="*str_max
+        print(divider_str)
+        print(f"{" "*int((str_max-len(str_1))/2)}{str_1}")
+        print(f"{" "*int((str_max-len(err_str))/2)}{err_str}")
+        print(f"{" "*int((str_max-len(str_2))/2)}{str_2}")
+        print(divider_str)
         sys.exit(1)
 
 # Quick-start development settings - unsuitable for production

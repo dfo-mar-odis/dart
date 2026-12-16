@@ -211,7 +211,7 @@ class TestSampleXLSParser(DartTestCase):
         file_name = upload_file.name
         file = SimpleUploadedFile(file_name, upload_file.read())
 
-        df = SampleParser.get_excel_dataframe(file, 0)
+        tab, df = SampleParser.get_excel_dataframe(file, 0)
         self.assertEqual(df.index.start, 9)
         self.assertEqual([c for c in df.columns], expected_oxy_columns)
 
@@ -226,7 +226,7 @@ class TestSampleXLSParser(DartTestCase):
         file = SimpleUploadedFile(file_name, upload_file.read())
 
         expected_header_row = 10
-        df = SampleParser.get_excel_dataframe(file, 0, expected_header_row)
+        tab, df = SampleParser.get_excel_dataframe(file, 0, expected_header_row)
         self.assertEqual(df.shape[0], 414)  # there are 424 rows in this file -expected_header_row gives 414
         self.assertEqual([str(c) for c in df.columns], expected_oxy_columns)
 

@@ -23,7 +23,7 @@ class TestFormPlanktonLoad(DartTestCase):
     clear_plankton_url = "core:mission_plankton_clear"
 
     def setUp(self):
-        self.mission = core_factory.MissionFactory()
+        self.mission = core_factory.MissionFactory(name="HUD2021185")
         self.client = Client()
 
         # The origional column name for the sample ID in a plankton file was just 'ID'. It changed to 'SAMPLE_ID' in
@@ -63,11 +63,8 @@ class TestFormPlanktonLoad(DartTestCase):
         self.assertIn('hx-get', file_input.attrs)
         self.assertEqual(file_input.attrs['hx-get'], file_url)
 
-        self.assertIn('hx-trigger', file_input.attrs)
-        self.assertEqual(file_input.attrs['hx-trigger'], 'change')
-
-        self.assertIn('hx-swap', file_input.attrs)
-        self.assertEqual(file_input.attrs['hx-swap'], 'none')
+        self.assertIn('hx-target', file_input.attrs)
+        self.assertEqual(file_input.attrs['hx-target'], '#div_id_plankton_form')
 
         # the form needs to have a message area to display save/load dialogs
         card_msg_area = card_form.find(id="div_id_plankton_message")
@@ -86,15 +83,12 @@ class TestFormPlanktonLoad(DartTestCase):
         response = self.client.get(url)
 
         soup = BeautifulSoup(response.content, 'html.parser')
-        message = soup.find(id="div_id_plankton_message")
+        message = soup.find(id="div_id_plankton_load")
         self.assertIsNotNone(message)
         self.assertIn('hx-post', message.attrs)
 
         self.assertEqual(message.attrs['hx-post'], url)
         self.assertIn('hx-trigger', message.attrs)
-
-        self.assertEqual(message.attrs['hx-trigger'], 'load')
-        self.assertIn('hx-swap-oob', message.attrs)
 
     @tag('form_plankton_test_file_chooser_zoo_post')
     def test_file_chooser_zoo_post(self):
@@ -139,10 +133,10 @@ class TestFormPlanktonLoad(DartTestCase):
         file_name = "sample_zoo.xlsx"
         file_location = os.path.join(settings.BASE_DIR, 'core', 'tests', 'sample_data')
         file = os.path.join(file_location, file_name)
-
+        stn_hl2 = core_factory.StationFactory(name="HL_02")
         # the events will have to exist for this to load, the numbers come from the 'event' column of the sample file
-        net_2 = core_factory.NetEventFactory(mission=self.mission, event_id=2, sample_id=488275)
-        net_88 = core_factory.NetEventFactory(mission=self.mission, event_id=88, sample_id=488685)
+        net_2 = core_factory.NetEventFactory(mission=self.mission, station=stn_hl2, event_id=2, sample_id=488275)
+        net_88 = core_factory.NetEventFactory(mission=self.mission, station=stn_hl2, event_id=88, sample_id=488685)
 
         core_factory.BottleFactory(event=net_2, bottle_id=488275)
         core_factory.BottleFactory(event=net_88, bottle_id=488685)
