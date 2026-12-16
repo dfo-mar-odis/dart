@@ -45,7 +45,6 @@ if %dart_version%==%update_version% goto start_server
 echo "Installing/updating Python libraries via uv, this may take several minutes"
 uv sync
 
-:start_server
 echo "Creating/Updating local database"
 
 REM If the local database already exists we can skip the initial loading of user settings fixtures.
@@ -73,4 +72,5 @@ if defined init_settings (
 echo "Collecting static files, this may take a moment"
 uv run .\manage.py collectstatic --noinput
 
+:start_server
 call .\startup\server.bat
