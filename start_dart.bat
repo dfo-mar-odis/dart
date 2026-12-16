@@ -5,6 +5,15 @@ if not exist ".\logs\" (
 )
 if exist "logs\start_dart.log" del "logs\start_dart.log"
 
+REM Install uv if not already present, do this early so we can use uv to manage version numbers
+where uv >NUL 2>&1
+if ERRORLEVEL 1 (
+  echo Installing uv...
+  powershell -ExecutionPolicy Bypass -Command "irm https://astral.sh/uv/install.ps1 | iex"
+  REM Refresh PATH so uv is available in this session
+  set "PATH=%USERPROFILE%\.local\bin;%PATH%"
+)
+
 REM Check if a branch name is passed as an argument, otherwise default to master
 if "%~1"=="" (
   set master_branch=master
@@ -12,14 +21,19 @@ if "%~1"=="" (
   set master_branch=%~1
 )
 
-if exist "version.txt" (
-  if exist ".env" (
-    set /p dart_version=<version.txt
-  ) else (
-    set dart_version=-1
-  )
-) else (
-  set dart_version=-1
+set "dart_version="
+for /f "delims=" %%V in ('uv version --short 2^>nul') do set "dart_version=%%V"
+
+if not defined dart_version (
+    if exist "version.txt" (
+      if exist ".env" (
+        set /p dart_version=<version.txt
+      ) else (
+        set dart_version=-1
+      )
+    ) else (
+      set dart_version=-1
+    )
 )
 
 echo ============================================ >> logs/start_dart.log

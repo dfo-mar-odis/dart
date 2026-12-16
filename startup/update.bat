@@ -7,8 +7,6 @@ if not exist ".\logs\" (
 REM If this was run from a clone repo we can force an update of the python libraries, collectstatic or a
 REM migration on the database by changing the update version
 
-set /p update_version=<version.txt
-
 REM Install uv if not already present
 where uv >NUL 2>&1
 if ERRORLEVEL 1 (
@@ -17,6 +15,9 @@ if ERRORLEVEL 1 (
   REM Refresh PATH so uv is available in this session
   set "PATH=%USERPROFILE%\.local\bin;%PATH%"
 )
+
+set "update_version="
+for /f "delims=" %%V in ('uv version --short 2^>nul') do set "update_version=%%V"
 
 set first_run=0
 if not exist ".env" (
@@ -27,7 +28,7 @@ if not exist ".env" (
 )
 
 Rem If the dart version was set in the start_dart.bat and it matches the update_version set here we can skip the
-REM python libray update. Start_dart.bat will load dart_version from the version.txt file, then pulls from git
+REM python libray update. Start_dart.bat will load dart_version from the UV command, then pulls from git
 REM if there was an update to git the new version is then set in update.bat as 'update_version'. If the two version
 REM numbers are different it means there was an update and the python libs, fixture files, or static content may need
 REM to be updated before the server starts. If the user just calls update.bat then the dart_version won't have been

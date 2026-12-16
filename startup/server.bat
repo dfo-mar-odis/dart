@@ -1,6 +1,7 @@
 @echo off
 
-set /p dart_version=<version.txt
+set "dart_version="
+for /f "delims=" %%V in ('uv version --short 2^>nul') do set "dart_version=%%V"
 
 if not exist ".\logs\" (
   mkdir logs
